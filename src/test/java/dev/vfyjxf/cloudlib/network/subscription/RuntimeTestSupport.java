@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelRegistry;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
@@ -10,9 +11,17 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGate;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGates;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKindRegistry;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.SubscriptionTestSupport;
+import dev.vfyjxf.cloudlib.api.network.payload.ClientboundPayload;
+import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import dev.vfyjxf.cloudlib.network.payload.ExposeOfferPayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeReleasePayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeRequestPayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeRevokePayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeValuesPayload;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.server.MinecraftServer;
@@ -27,26 +36,34 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The server-side world a runtime test works in: one loaded level, a recording outbox, a runtime that
- * sends into it, and the channels, kinds and hosts a handshake needs. A viewer made here has no
- * connection, so everything the runtime sends has to go through the recording outbox.
+ * The world a runtime test works in: one loaded level, a recording outbox the server runtime sends
+ * into, a recording outbox the client runtime sends into, and the channels, kinds and hosts a
+ * handshake needs. A viewer made here has no connection, so everything either side sends has to go
+ * through those recorders, which is what {@link #pump(ServerPlayer)} carries across.
  */
 final class RuntimeTestSupport {
 
     static final StreamCodec<RegistryFriendlyByteBuf, Integer> locatorCodec = StreamCodec
             .of((buffer, value) -> buffer.writeVarInt(value), buffer -> buffer.readVarInt());
 
+    private static final int maxPumpRounds = 64;
+
     private static final AtomicInteger names = new AtomicInteger();
 
     final ServerLevel level;
     final RecordingOutbox outbox = new RecordingOutbox();
     final ExposeServerRuntime runtime = new ExposeServerRuntime(outbox);
+    final RecordingClientOutbox clientOutbox = new RecordingClientOutbox();
+    final ExposeClientRuntime clientRuntime;
     final Map<Namespace, UnaryFlowHandler<Integer>> codecs = new LinkedHashMap<>();
 
     private final Map<Namespace, Host> hostsByKind = new LinkedHashMap<>();
+    private int serverCursor;
+    private int clientCursor;
 
     private RuntimeTestSupport(ServerLevel level) {
         this.level = level;
+        this.clientRuntime = new ExposeClientRuntime(clientOutbox, level::registryAccess);
     }
 
     static RuntimeTestSupport of(MinecraftServer server) {
@@ -61,6 +78,65 @@ final class RuntimeTestSupport {
         return new SubscriptionClient(runtime, outbox, viewer, codecs);
     }
 
+    /**
+     * Serves one server tick: the level clock moves first, because a viewer is sent at most one packet
+     * per tick and a clock that stands still is one tick served over and over.
+     */
+    void tick() {
+        SubscriptionTestSupport.advanceClock(level, level.getGameTime() + 1);
+        runtime.tick(level);
+    }
+
+    /**
+     * Carries what each side queued across to the other until both are quiet: the client's requests
+     * and releases into the server runtime, the server's offers, values and revokes into the client
+     * runtime, and whatever either produces in answer back again.
+     *
+     * @param viewer the player both halves belong to
+     */
+    void pump(ServerPlayer viewer) {
+        for (int round = 0; round < maxPumpRounds; round++) {
+            boolean moved = false;
+            List<RecordingOutbox.Sent> sent = outbox.sent();
+            for (int index = serverCursor; index < sent.size(); index++) {
+                serverCursor = index + 1;
+                RecordingOutbox.Sent entry = sent.get(index);
+                if (entry.viewer() != viewer) continue;
+                deliver(entry.payload(), viewer);
+                moved = true;
+            }
+            List<ServerboundPayload> requested = clientOutbox.sent();
+            for (int index = clientCursor; index < requested.size(); index++) {
+                clientCursor = index + 1;
+                deliver(requested.get(index), viewer);
+                moved = true;
+            }
+            if (!moved) return;
+        }
+        throw new IllegalStateException("The handshake did not settle");
+    }
+
+    ExposeSession session(ExposeSubject<?> subject) {
+        return clientRuntime.session(subject);
+    }
+
+    void deliver(ClientboundPayload payload, ServerPlayer viewer) {
+        switch (payload) {
+            case ExposeOfferPayload offer -> clientRuntime.onOffer(viewer, offer);
+            case ExposeValuesPayload values -> clientRuntime.onValues(viewer, values);
+            case ExposeRevokePayload revoke -> clientRuntime.onRevoke(viewer, revoke);
+            default -> throw new IllegalStateException("Unexpected payload: " + payload);
+        }
+    }
+
+    void deliver(ServerboundPayload payload, ServerPlayer viewer) {
+        switch (payload) {
+            case ExposeRequestPayload request -> runtime.onRequest(viewer, request);
+            case ExposeReleasePayload release -> runtime.onRelease(viewer, release);
+            default -> throw new IllegalStateException("Unexpected payload: " + payload);
+        }
+    }
+
     void join(ServerPlayer viewer) {
         level.players().add(viewer);
     }
@@ -71,8 +147,8 @@ final class RuntimeTestSupport {
 
     ExposeChannel<Integer> channel(String path) {
         UnaryFlowHandler<Integer> codec = UnaryFlowHandler.codecOf(locatorCodec);
-        ExposeChannel<Integer> channel = ExposeChannel
-                .of(Namespace.of("cloudlib-test", path + names.incrementAndGet()), codec);
+        ExposeChannel<Integer> channel = ExposeChannelRegistry
+                .register(ExposeChannel.of(Namespace.of("cloudlib-test", path + names.incrementAndGet()), codec));
         codecs.put(channel.id(), codec);
         return channel;
     }

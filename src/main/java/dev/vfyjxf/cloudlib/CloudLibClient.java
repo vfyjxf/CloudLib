@@ -9,6 +9,7 @@ import dev.vfyjxf.cloudlib.data.lang.CloudLibLangProvider;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleConfig;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleLoader;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleWatcher;
+import dev.vfyjxf.cloudlib.network.subscription.ExposeClientRuntime;
 import dev.vfyjxf.cloudlib.text.ClientRichTextTooltipComponent;
 import dev.vfyjxf.cloudlib.text.RichTextManager;
 import dev.vfyjxf.cloudlib.ui.CloudLibCommands;
@@ -25,6 +26,8 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -53,6 +56,8 @@ public final class CloudLibClient extends CloudLib {
         modBus.addListener(KeyMappings::register);
         modBus.addListener(hudSampler::registerGuiLayer);
         NeoForge.EVENT_BUS.addListener(CloudLibCommands::register);
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> ExposeClientRuntime.instance().tick());
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ExposeClientRuntime.reset());
         NeoForge.EVENT_BUS.addListener(hudSampler::onBossEventProgress);
         NeoForge.EVENT_BUS.addListener(hudSampler::onChatOverlay);
     }

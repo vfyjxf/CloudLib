@@ -5,6 +5,7 @@ import dev.vfyjxf.cloudlib.api.network.payload.ClientPayloadInfo;
 import dev.vfyjxf.cloudlib.api.network.payload.ClientboundPayload;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.network.CloudlibPayloads;
+import dev.vfyjxf.cloudlib.network.subscription.ExposeClientRuntime;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -76,6 +77,6 @@ public record ExposeOfferPayload(
 
     @Override
     public void handle(IPayloadContext context, Player player) {
-        CloudlibPayloads.log.warn("Received {} with no subscription runtime installed", info.type().id());
+        ExposeClientRuntime.instance().onOffer(player, this);
     }
 }
