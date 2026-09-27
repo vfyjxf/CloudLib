@@ -2,14 +2,14 @@ package dev.vfyjxf.cloudlib.api.network.expose;
 
 import dev.vfyjxf.cloudlib.util.Checks;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import org.eclipse.collections.api.map.primitive.MutableShortObjectMap;
-import org.eclipse.collections.impl.map.mutable.primitive.ShortObjectHashMap;
 import org.jspecify.annotations.Nullable;
-
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * manages the expose data for the client and server
+ * <p>
+ * A thin facade over {@link ExposeTable} (the entries and their snapshots) and {@link ExposeFrame}
+ * (the wire verbs) for a host that sends to one destination at a time. Reach for those two directly
+ * when the same values have to reach several destinations or to be sent on demand.
  */
 public final class ExposeManagement {
 
@@ -28,64 +28,52 @@ public final class ExposeManagement {
         fullValue
     }
 
-    private final MutableShortObjectMap<ExposeCommon> exposes = new ShortObjectHashMap<>();
-    private final AtomicInteger currentId = new AtomicInteger(0);
+    private final ExposeTable table = new ExposeTable();
+    private final ExposeFrame frame = new ExposeFrame(table);
 
     public void updateSnapshotState() {
-        for (ExposeCommon expose : exposes) {
-            expose.updateSnapshot();
-        }
+        table.updateSnapshotState();
     }
 
     public void forceUpdateSnapshotState() {
-        for (ExposeCommon expose : exposes) {
-            expose.forceUpdateSnapshot();
-        }
+        table.forceUpdateSnapshotState();
     }
 
     public boolean hasExpose() {
-        return !exposes.isEmpty();
+        return table.hasExpose();
     }
 
     public short nextId() {
-        return (short) currentId.getAndIncrement();
+        return table.nextId();
     }
 
     public <T extends ExposeCommon> T registerExpose(T expose) {
         Checks.checkNotNull(expose, "expose");
-        if (exposes.containsKey(expose.id())) {
-            throw new IllegalArgumentException("Expose with id " + expose.id() + " already exists");
-        }
-        exposes.put(expose.id(), expose);
-        return expose;
+        return table.registerExpose(expose);
     }
 
     public <T extends ReversedOnly<?, ?>> T registerReversed(T reversed) {
         Checks.checkNotNull(reversed, "reversed");
-        ExposeCommon expose = (ExposeCommon) reversed;
-        if (exposes.containsKey(expose.id())) {
-            throw new IllegalArgumentException("Reversed with id " + expose.id() + " already exists");
-        }
-        exposes.put(expose.id(), expose);
-        return reversed;
+        return table.registerReversed(reversed);
     }
 
     public ExposeCommon getExpose(short id) {
-        ExposeCommon expose = exposes.get(id);
+        @Nullable
+        ExposeCommon expose = table.get(id);
         if (expose == null) throw new IllegalArgumentException("No expose found with id: " + id);
         return expose;
     }
 
     public boolean anyToClient() {
-        return exposes.anySatisfy(ExposeCommon::changed);
+        return table.anyToClient();
     }
 
     public boolean anyToServer() {
-        return exposes.selectInstancesOf(Reversed.class).anySatisfy(Reversed::hasReversedData);
+        return table.anyToServer();
     }
 
     public void writeAllToClient(RegistryFriendlyByteBuf byteBuf) {
-        writeToClient(byteBuf, SyncStrategy.full, true);
+        frame.writeFull(byteBuf, true);
     }
 
     /**
@@ -95,15 +83,15 @@ public final class ExposeManagement {
      * flush still needs to send.
      */
     public void writeAllToClient(RegistryFriendlyByteBuf byteBuf, boolean clearDirty) {
-        writeToClient(byteBuf, SyncStrategy.full, clearDirty);
+        frame.writeFull(byteBuf, clearDirty);
     }
 
     public void writeDifferenceToClient(RegistryFriendlyByteBuf byteBuf) {
-        writeToClient(byteBuf, SyncStrategy.difference, true);
+        frame.writeDifference(byteBuf);
     }
 
     public void writeChangesToClient(RegistryFriendlyByteBuf byteBuf) {
-        writeToClient(byteBuf, SyncStrategy.fullValue, true);
+        frame.writeChanges(byteBuf);
     }
 
     public void writeToClient(RegistryFriendlyByteBuf byteBuf, SyncStrategy strategy) {
@@ -115,107 +103,22 @@ public final class ExposeManagement {
      *                  always clear because every value they write has been consumed
      */
     public void writeToClient(RegistryFriendlyByteBuf byteBuf, SyncStrategy strategy, boolean clearDirty) {
-        if (strategy == SyncStrategy.full) {
-            byteBuf.writeBoolean(true); // flag:send all
-            for (ExposeCommon expose : exposes) {
-                if (expose instanceof ReversedOnly<?, ?> || !expose.hasValue()) continue;
-                byteBuf.writeShort(expose.id());
-                writeExpose(expose, byteBuf);
-                if (clearDirty) expose.updateSnapshot();
-            }
-        } else {
-            byteBuf.writeBoolean(false); // flag:send diff
-            for (ExposeCommon expose : exposes) {
-                try {
-                    if (!expose.changed()) continue;
-                    byteBuf.writeShort(expose.id());
-                    if (strategy == SyncStrategy.difference
-                            && expose instanceof Transcoder transcoder
-                            && expose instanceof Differential<?> differential) {
-                        writeDiff(transcoder, differential, byteBuf);
-                    } else {
-                        writeExpose(expose, byteBuf);
-                    }
-                    expose.updateSnapshot();
-                } catch (Exception e) {
-                    throw new RuntimeException(
-                        "Failed to write expose: (id:" + expose.id() + " name:" + expose.name() + ")",
-                        e
-                    );
-                }
-            }
-        }
-        byteBuf.writeShort(Short.MIN_VALUE);
-    }
-
-    private static void writeExpose(ExposeCommon exposeCommon, RegistryFriendlyByteBuf byteBuf) {
-        switch (exposeCommon) {
-            case BasicDownstreamExpose<?> expose -> expose.writeToClient(byteBuf);
-            case BasicLayerExpose<?> layerExpose -> layerExpose.writeToClient(byteBuf);
-            default -> throw new IllegalStateException("Unexpected expose: " + exposeCommon);
-        }
-    }
-
-    private static <D> void writeDiff(
-        Transcoder transcoder,
-        Differential<D> differential,
-        RegistryFriendlyByteBuf byteBuf
-    ) {
-        @Nullable
-        D difference = differential.difference().orElse(null);
-        if (difference != null) {
-            byteBuf.writeBoolean(true);
-            differential.encodeDifference(byteBuf, difference);
-        } else {
-            byteBuf.writeBoolean(false);
-            transcoder.writeToClient(byteBuf);
+        switch (strategy) {
+            case full -> frame.writeFull(byteBuf, clearDirty);
+            case difference -> frame.writeDifference(byteBuf);
+            case fullValue -> frame.writeChanges(byteBuf);
         }
     }
 
     public void receiveFromServer(RegistryFriendlyByteBuf byteBuf) {
-        boolean sendAll = byteBuf.readBoolean();
-        for (short id = byteBuf.readShort(); id != Short.MIN_VALUE; id = byteBuf.readShort()) {
-            ExposeCommon expose = exposes.get(id);
-            if (expose == null) throw new IllegalStateException("No expose found with id: " + id);
-            try {
-                Transcoder transcoder = (Transcoder) expose;
-                if (!sendAll && expose instanceof Differential<?> differential && byteBuf.readBoolean()) {
-                    differential.decodeDifference(byteBuf);
-                } else {
-                    transcoder.readFromServer(byteBuf);
-                }
-            } catch (Exception e) {
-                throw new RuntimeException(
-                    "Failed to read expose: (id:" + expose.id() + " name:" + expose.name() + ")",
-                    e
-                );
-            }
-        }
+        frame.read(byteBuf);
     }
 
     public void writeToServer(RegistryFriendlyByteBuf byteBuf) {
-        for (ExposeCommon expose : exposes) {
-            if (expose instanceof Reversed<?, ?> reversed) {
-                if (reversed.hasReversedData()) {
-                    byteBuf.writeShort(expose.id());
-                    ((ReversedTranscoder) reversed).writeToServer(byteBuf);
-                }
-            }
-        }
-        byteBuf.writeShort(Short.MIN_VALUE);
+        frame.writeReversed(byteBuf);
     }
 
     public void receiveFromClient(RegistryFriendlyByteBuf byteBuf) {
-        for (short id = byteBuf.readShort(); id != Short.MIN_VALUE; id = byteBuf.readShort()) {
-            ExposeCommon expose = exposes.get(id);
-            if (!(expose instanceof ReversedTranscoder transcoder))
-                throw new IllegalStateException("No reversed found with id: " + id);
-
-            try {
-                transcoder.readFromClient(byteBuf);
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to read reversed: (id:" + expose.id() + " name:" + expose + ")", e);
-            }
-        }
+        frame.readReversed(byteBuf);
     }
 }
