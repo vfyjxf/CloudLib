@@ -7,10 +7,12 @@ import dev.vfyjxf.cloudlib.api.ui.style.Styles;
 import dev.vfyjxf.cloudlib.blockentity.BlockEntitySyncBatcher;
 import dev.vfyjxf.cloudlib.debug.DebugConfig;
 import dev.vfyjxf.cloudlib.network.CloudlibPayloads;
+import dev.vfyjxf.cloudlib.network.subscription.ExposeServerRuntime;
 import dev.vfyjxf.cloudlib.test.TestRegistry;
 import dev.vfyjxf.cloudlib.util.Locations;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -19,6 +21,8 @@ import net.neoforged.fml.event.lifecycle.FMLConstructModEvent;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.eclipse.collections.api.list.ImmutableList;
 import org.slf4j.Logger;
@@ -58,8 +62,18 @@ public abstract sealed class CloudLib permits CloudLibClient, CloudLibServer {
         NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
             if (!event.getLevel().isClientSide) {
                 BlockEntitySyncBatcher.get(event.getLevel()).flush((ServerLevel) event.getLevel());
+                ExposeServerRuntime.instance().tick((ServerLevel) event.getLevel());
             }
         });
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player) ExposeServerRuntime.instance().onLogout(player);
+        });
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player) {
+                ExposeServerRuntime.instance().onDimensionChange(player);
+            }
+        });
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> ExposeServerRuntime.reset());
         // endregion
     }
 

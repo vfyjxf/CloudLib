@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * level-loading hook on the server thread where chunk loading is legal, and drives the clock by
  * ticking a level on that same thread.
  */
-final class SubscriptionTestSupport {
+public final class SubscriptionTestSupport {
 
     private SubscriptionTestSupport() {}
 
@@ -36,7 +36,7 @@ final class SubscriptionTestSupport {
      * @param dimension the dimension to hand back
      * @return the level of that dimension, loading the server's levels first if none are loaded
      */
-    static ServerLevel level(MinecraftServer server, ResourceKey<Level> dimension) {
+    public static ServerLevel level(MinecraftServer server, ResourceKey<Level> dimension) {
         synchronized (SubscriptionTestSupport.class) {
             if (server.overworld() == null) {
                 loadLevels(server);
@@ -49,7 +49,7 @@ final class SubscriptionTestSupport {
      * @param level the level the player stands in
      * @return a player of that level, with no connection behind it
      */
-    static ServerPlayer player(ServerLevel level) {
+    public static ServerPlayer player(ServerLevel level) {
         return new ServerPlayer(
             level.getServer(),
             level,
@@ -64,7 +64,7 @@ final class SubscriptionTestSupport {
      * @param anchor the point of the subject a distance is measured from
      * @return the subject as that viewer sees it
      */
-    static ExposeView view(ServerPlayer viewer, ServerLevel level, Vec3 anchor) {
+    public static ExposeView view(ServerPlayer viewer, ServerLevel level, Vec3 anchor) {
         return new StubView(viewer, level, anchor);
     }
 
@@ -75,7 +75,7 @@ final class SubscriptionTestSupport {
      * @param level  the level whose clock to advance
      * @param target the clock value to stop at
      */
-    static void advanceClock(ServerLevel level, long target) {
+    public static void advanceClock(ServerLevel level, long target) {
         onServerThread(level.getServer(), () -> {
             while (level.getGameTime() < target) {
                 level.tick(() -> true);
