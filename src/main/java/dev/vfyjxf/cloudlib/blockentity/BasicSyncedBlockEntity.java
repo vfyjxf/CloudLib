@@ -1,15 +1,12 @@
 package dev.vfyjxf.cloudlib.blockentity;
 
 import com.mojang.serialization.Codec;
-import dev.vfyjxf.cloudlib.api.data.handle.DiffHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
 import dev.vfyjxf.cloudlib.api.data.serialize.Serialize;
-import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
 import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.api.network.FlowEncoder;
 import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
-import dev.vfyjxf.cloudlib.api.network.expose.DiffLayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
@@ -101,15 +98,6 @@ public abstract class BasicSyncedBlockEntity extends BasicBlockEntity
 
     protected <T, E> LayerExpose<E> layerExpose(String name, Handle<T> handle, FlowHandler<T, E> codec) {
         return sync.layerExpose(name, handle, codec);
-    }
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        DiffHandle<T, D> handle,
-        FlowHandler<T, E> codec,
-        UnaryFlowHandler<D> diffCodec
-    ) {
-        return sync.diffLayerExpose(name, handle, codec, diffCodec);
     }
 
     /**

@@ -2,7 +2,6 @@ package dev.vfyjxf.cloudlib.api.network.expose;
 
 import dev.vfyjxf.cloudlib.api.data.CheckStrategy;
 import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
-import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.eclipse.collections.api.map.primitive.MutableShortObjectMap;
 import org.eclipse.collections.impl.map.mutable.primitive.ShortObjectHashMap;
@@ -149,8 +148,8 @@ public final class ExposeTable {
      * derived table never consumes another derived table's change or the source's own. The derived
      * snapshot compares by identity, so a source that hands out a fresh instance per read reports a
      * change even when the values are equal. A {@link ReversedOnly} source holds no downstream value
-     * and is skipped. A derived table is meant to be written from: its {@link LayerExpose} entries
-     * carry no decoder, so reading one back is unsupported.
+     * and is skipped. A derived layer entry keeps both halves of its source's codec, so it reads back
+     * exactly like the source's.
      *
      * @param exposes the sources, in the order {@code idOf} is applied
      * @param idOf    the derived id for the source at the given index
@@ -208,13 +207,7 @@ public final class ExposeTable {
             Snapshot.mutableRefOf(CheckStrategy.identity()),
             snapshot.valueSupplier(),
             snapshot.encoder(),
-            unreadableDecoder()
+            layer.decoder()
         );
-    }
-
-    private static <E> FlowDecoder<E> unreadableDecoder() {
-        return byteBuf -> {
-            throw new UnsupportedOperationException("A derived layer entry can't be read from a stream");
-        };
     }
 }

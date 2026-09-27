@@ -1,9 +1,8 @@
 package dev.vfyjxf.cloudlib.api.network.expose;
 
 import dev.vfyjxf.cloudlib.api.data.CheckStrategy;
-import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
 import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
-import dev.vfyjxf.cloudlib.api.network.FlowHandler;
+import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
@@ -17,32 +16,24 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The expose frame's byte format: the full, changes and difference verbs, the difference flag, the
- * {@code clearDirty} rule, and the per-observer delta a derived table makes possible.
+ * The expose frame's byte format: the full and changes verbs, the {@code clearDirty} rule, the
+ * per-observer delta a derived table makes possible, and the round trip of a derived layer entry.
  */
 class ExposeFrameTest {
 
     private static final UnaryFlowHandler<Integer> intCodec = UnaryFlowHandler.codecOf(ByteBufCodecs.VAR_INT);
 
-    private static final FlowHandler<Counter, Integer> counterCodec = new FlowHandler<>() {
-        @Override
-        public void encode(RegistryFriendlyByteBuf byteBuf, Counter value) {
-            byteBuf.writeVarInt(value.value());
-        }
-
-        @Override
-        public Integer decode(RegistryFriendlyByteBuf byteBuf) {
-            return byteBuf.readVarInt();
-        }
-    };
+    private static final FlowDecoder<String> stringDecoder = byteBuf -> "value" + byteBuf.readVarInt();
 
     @BeforeAll
     static void bootMinecraft() {
@@ -121,52 +112,35 @@ class ExposeFrameTest {
 
     // endregion
 
-    // region difference
+    // region derived layer entries
 
     @Test
-    void differenceFramePrefersADifferenceAndFallsBackToTheValue() {
-        Counter counter = new Counter(0);
-        counter.moveTo(4);
-        ExposeFrame frame = new ExposeFrame(counterTable(counter));
+    void aDerivedLayerEntryRoundTripsThroughTheWire() {
+        ExposeTable source = new ExposeTable();
+        source.registerExpose(counterLayer(source.nextId(), 7));
+        ExposeTable reader = source.subTable(source.exposes());
 
-        RegistryFriendlyByteBuf difference = buffer();
-        frame.writeDifference(difference);
+        AtomicReference<String> received = new AtomicReference<>();
+        layer(reader, (short) 0).whenReceive(received::set);
 
-        assertFalse(difference.readBoolean(), "a difference frame is not a full frame");
-        assertEquals(0, difference.readShort());
-        assertTrue(difference.readBoolean(), "the difference travels in place of the value");
-        assertEquals(4, difference.readVarInt());
-        assertEquals(Short.MIN_VALUE, difference.readShort());
+        RegistryFriendlyByteBuf byteBuf = buffer();
+        new ExposeFrame(source).writeFull(byteBuf, true);
+        new ExposeFrame(reader).read(byteBuf);
 
-        assertFalse(counter.changed(), "writing the difference consumed it");
-
-        RegistryFriendlyByteBuf fallback = buffer();
-        frame.writeDifference(fallback);
-
-        assertFalse(fallback.readBoolean());
-        assertEquals(0, fallback.readShort());
-        assertFalse(fallback.readBoolean(), "without a difference the whole value travels");
-        assertEquals(4, fallback.readVarInt());
-        assertEquals(Short.MIN_VALUE, fallback.readShort());
+        assertEquals("value7", received.get(), "the derived entry decodes with its source's decoder");
     }
 
     @Test
-    void differenceFrameRoundTripsIntoAReaderThatWantsDifferences() {
-        Counter counter = new Counter(0);
-        counter.moveTo(11);
-        RegistryFriendlyByteBuf byteBuf = buffer();
-        new ExposeFrame(counterTable(counter)).writeDifference(byteBuf);
+    void aDerivedLayerEntryWritesWhatItsSourceWrites() {
+        ExposeTable source = new ExposeTable();
+        source.registerExpose(counterLayer(source.nextId(), 7));
 
-        ExposeTable mirror = new ExposeTable();
-        DiffLayerExpose<Integer, Integer> reader = DiffLayerExpose
-                .create("counter", (short) 0, Snapshot.noneOf(), () -> new Counter(0), counterCodec, intCodec);
-        AtomicReference<Integer> difference = new AtomicReference<>();
-        reader.whenDiffReceive(difference::set);
-        mirror.registerExpose(reader);
+        RegistryFriendlyByteBuf fromSource = buffer();
+        new ExposeFrame(source).writeFull(fromSource, true);
+        RegistryFriendlyByteBuf fromDerived = buffer();
+        new ExposeFrame(source.subTable(source.exposes())).writeFull(fromDerived, true);
 
-        new ExposeFrame(mirror).read(byteBuf);
-
-        assertEquals(Integer.valueOf(11), difference.get());
+        assertArrayEquals(bytesOf(fromSource), bytesOf(fromDerived), "the derived entry keeps its source's encoder");
     }
 
     // endregion
@@ -207,19 +181,26 @@ class ExposeFrameTest {
         return Expose.create("value" + id, id, Snapshot.mutableRefOf(CheckStrategy.primitive()), () -> value, intCodec);
     }
 
-    private static ExposeTable counterTable(Counter counter) {
-        ExposeTable sender = new ExposeTable();
-        sender.registerExpose(
-            DiffLayerExpose.create(
-                "counter",
-                sender.nextId(),
-                Snapshot.mutableRefOf(CheckStrategy.neverEqual()),
-                () -> counter,
-                counterCodec,
-                intCodec
-            )
+    private static LayerExpose<String> counterLayer(short id, int value) {
+        return LayerExpose.create(
+            "counter",
+            id,
+            Snapshot.mutableRefOf(CheckStrategy.neverEqual()),
+            () -> value,
+            intCodec,
+            stringDecoder
         );
-        return sender;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static LayerExpose<String> layer(ExposeTable table, short id) {
+        return (LayerExpose<String>) Objects.requireNonNull(table.get(id));
+    }
+
+    private static byte[] bytesOf(RegistryFriendlyByteBuf byteBuf) {
+        byte[] bytes = new byte[byteBuf.readableBytes()];
+        byteBuf.readBytes(bytes);
+        return bytes;
     }
 
     private static Map<Short, Integer> changesOf(ExposeFrame frame) {
@@ -239,35 +220,6 @@ class ExposeFrameTest {
             new FriendlyByteBuf(Unpooled.buffer()),
             RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)
         );
-    }
-
-    private static final class Counter implements DiffObservable<Integer> {
-        private int value;
-        private boolean changed;
-
-        Counter(int value) {
-            this.value = value;
-        }
-
-        void moveTo(int value) {
-            this.value = value;
-            this.changed = true;
-        }
-
-        int value() {
-            return value;
-        }
-
-        @Override
-        public boolean changed() {
-            return changed;
-        }
-
-        @Override
-        public Integer difference() {
-            changed = false;
-            return value;
-        }
     }
 
     /** A receiving table: an entry per id a frame may name, recording whatever each one decodes. */

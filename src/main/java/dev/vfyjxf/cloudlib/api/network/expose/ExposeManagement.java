@@ -13,19 +13,18 @@ import org.jspecify.annotations.Nullable;
  */
 public final class ExposeManagement {
 
+    /**
+     * What a flush sends downstream.
+     */
     public enum SyncStrategy {
         /**
-         * Send all expose
+         * Send every expose, whatever its change state
          */
         full,
         /**
-         * Send the changed value, prioritizing difference.,
+         * Send only the entries that changed since their snapshots were recorded
          */
-        difference,
-        /**
-         * Send the changed value,but don't care difference.
-         */
-        fullValue
+        changed
     }
 
     private final ExposeTable table = new ExposeTable();
@@ -86,10 +85,6 @@ public final class ExposeManagement {
         frame.writeFull(byteBuf, clearDirty);
     }
 
-    public void writeDifferenceToClient(RegistryFriendlyByteBuf byteBuf) {
-        frame.writeDifference(byteBuf);
-    }
-
     public void writeChangesToClient(RegistryFriendlyByteBuf byteBuf) {
         frame.writeChanges(byteBuf);
     }
@@ -99,14 +94,13 @@ public final class ExposeManagement {
     }
 
     /**
-     * @param clearDirty only meaningful for {@link SyncStrategy#full}; the difference/fullValue paths
-     *                  always clear because every value they write has been consumed
+     * @param clearDirty only meaningful for {@link SyncStrategy#full}; the changed path always clears
+     *                  because every value it writes has been consumed
      */
     public void writeToClient(RegistryFriendlyByteBuf byteBuf, SyncStrategy strategy, boolean clearDirty) {
         switch (strategy) {
             case full -> frame.writeFull(byteBuf, clearDirty);
-            case difference -> frame.writeDifference(byteBuf);
-            case fullValue -> frame.writeChanges(byteBuf);
+            case changed -> frame.writeChanges(byteBuf);
         }
     }
 

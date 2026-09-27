@@ -3,9 +3,7 @@ package dev.vfyjxf.cloudlib.api.ui.sync.menu;
 import dev.vfyjxf.cloudlib.Constants;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeSubscription;
-import dev.vfyjxf.cloudlib.api.data.handle.DiffHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
-import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
 import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
 import dev.vfyjxf.cloudlib.api.event.EventChannel;
 import dev.vfyjxf.cloudlib.api.event.EventHandler;
@@ -13,8 +11,6 @@ import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.api.network.FlowEncoder;
 import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
-import dev.vfyjxf.cloudlib.api.network.expose.DiffLayerExpose;
-import dev.vfyjxf.cloudlib.api.network.expose.DiffReverseLayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeManagement;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
@@ -75,9 +71,9 @@ import java.util.function.Function;
  * {@code BasicMenuScreen#containerTick}; the client-to-server direction is untouched and still travels
  * through {@code MenuDataReversedPacket}.
  * <p>
- * The layer and difference exposes a menu registers are not host channels, since a channel carries
- * one value with one codec and a layer expose carries two shapes: they stay entries of
- * {@link #exposeManagement} that nothing of this library sends any more.
+ * The layer exposes a menu registers are not host channels, since a channel carries one value with one
+ * codec and a layer expose carries two shapes: they stay entries of {@link #exposeManagement} that
+ * nothing of this library sends any more.
  *
  * @param <P> the data provider type
  * @see MenuInfo
@@ -338,237 +334,6 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
     protected <T> UnaryReversed<T> unaryReversed(String name, UnaryFlowHandler<T> codec) {
         return exposeManagement.registerReversed(UnaryReversed.create(name, exposeManagement.nextId(), codec));
     }
-    // endregion
-
-    // endregion
-
-    // region difference expose
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder,
-        FlowEncoder<D> diffEncoder,
-        FlowDecoder<D> diffDecoder
-    ) {
-        return exposeManagement.registerExpose(
-            DiffLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder,
-                diffEncoder,
-                diffDecoder
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowHandler<T, E> codec,
-        FlowEncoder<D> diffEncoder,
-        FlowDecoder<D> diffDecoder
-    ) {
-        return exposeManagement.registerExpose(
-            DiffLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                codec,
-                diffEncoder,
-                diffDecoder
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder,
-        UnaryFlowHandler<D> diffCodec
-    ) {
-        return exposeManagement.registerExpose(
-            DiffLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder,
-                diffCodec
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowHandler<T, E> codec,
-        UnaryFlowHandler<D> diffCodec
-    ) {
-        return exposeManagement.registerExpose(
-            DiffLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                codec,
-                diffCodec
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D, S, R> DiffReverseLayerExpose<E, D, S, R> diffReverseLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder,
-        FlowEncoder<D> diffEncoder,
-        FlowDecoder<D> diffDecoder,
-        FlowEncoder<S> reverseEncoder,
-        FlowDecoder<R> reverseDecoder
-    ) {
-        return exposeManagement.registerExpose(
-            DiffReverseLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder,
-                diffEncoder,
-                diffDecoder,
-                reverseEncoder,
-                reverseDecoder
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D, S, R> DiffReverseLayerExpose<E, D, S, R> diffReverseLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowHandler<T, E> codec,
-        FlowEncoder<D> diffEncoder,
-        FlowDecoder<D> diffDecoder,
-        FlowEncoder<S> reverseEncoder,
-        FlowDecoder<R> reverseDecoder
-    ) {
-        return exposeManagement.registerExpose(
-            DiffReverseLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                codec,
-                codec,
-                diffEncoder,
-                diffDecoder,
-                reverseEncoder,
-                reverseDecoder
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D, S, R> DiffReverseLayerExpose<E, D, S, R> diffReverseLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder,
-        UnaryFlowHandler<D> diffCodec,
-        FlowEncoder<S> reverseEncoder,
-        FlowDecoder<R> reverseDecoder
-    ) {
-        return exposeManagement.registerExpose(
-            DiffReverseLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder,
-                diffCodec,
-                diffCodec,
-                reverseEncoder,
-                reverseDecoder
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D, S, R> DiffReverseLayerExpose<E, D, S, R> diffReverseLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder,
-        FlowEncoder<D> diffEncoder,
-        FlowDecoder<D> diffDecoder,
-        FlowHandler<S, R> reverseCodec
-    ) {
-        return exposeManagement.registerExpose(
-            DiffReverseLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder,
-                diffEncoder,
-                diffDecoder,
-                reverseCodec,
-                reverseCodec
-            )
-        );
-    }
-
-    protected <T extends DiffObservable<D>, E, D, S, R> DiffReverseLayerExpose<E, D, S, R> diffReverseLayerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowHandler<T, E> codec,
-        UnaryFlowHandler<D> diffCodec,
-        FlowHandler<S, R> reverseCodec
-    ) {
-        return exposeManagement.registerExpose(
-            DiffReverseLayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                codec,
-                codec,
-                diffCodec,
-                diffCodec,
-                reverseCodec,
-                reverseCodec
-            )
-        );
-    }
-
-    // region handle diff expose
-
-    protected <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        DiffHandle<T, D> handle,
-        FlowHandler<T, E> codec,
-        UnaryFlowHandler<D> diffCodec
-    ) {
-        return exposeManagement
-                .registerExpose(DiffLayerExpose.create(name, exposeManagement.nextId(), handle, codec, diffCodec));
-    }
-
     // endregion
 
     // endregion

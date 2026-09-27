@@ -10,8 +10,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.function.Consumer;
 
-abstract sealed class BasicLayerExpose<E> implements LayerExpose<E>, Transcoder permits StandardLayerExpose,
-        StandardReversedLayerExpose, StandardDiffLayerExpose, StandardDiffReverseLayerExpose {
+abstract sealed class BasicLayerExpose<E> implements LayerExpose<E>, Transcoder
+        permits StandardLayerExpose, StandardReversedLayerExpose {
 
     private final SimpleEvent<Consumer<E>> receiveEvent = SimpleEvent.create();
     private final String name;
@@ -57,6 +57,12 @@ abstract sealed class BasicLayerExpose<E> implements LayerExpose<E>, Transcoder 
     @SuppressWarnings("unchecked")
     protected <T> LayerSnapshot<T> layerSnapshot() {
         return (LayerSnapshot<T>) layerSnapshot;
+    }
+
+    @ApiStatus.Internal
+    @SuppressWarnings("unchecked")
+    protected <T> FlowDecoder<T> decoder() {
+        return (FlowDecoder<T>) decoder;
     }
 
     @Override

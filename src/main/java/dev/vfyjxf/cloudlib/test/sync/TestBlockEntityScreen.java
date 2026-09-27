@@ -89,10 +89,5 @@ public class TestBlockEntityScreen extends BasicMenuScreen<TestBlockEntity.Menu>
         panel.addChild(chips);
         panel.addChild(lastSent);
         // endregion
-
-        // region difference logging (kept — this is what the expose demonstrates)
-        menu.diffable.whenReceive(x -> System.out.println("all data received" + x));
-        menu.diffable.whenDiffReceive(x -> System.out.println("diff data received" + x));
-        // endregion
     }
 }

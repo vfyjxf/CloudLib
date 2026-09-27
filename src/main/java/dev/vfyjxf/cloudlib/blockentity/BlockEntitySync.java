@@ -2,14 +2,11 @@ package dev.vfyjxf.cloudlib.blockentity;
 
 import dev.vfyjxf.cloudlib.Constants;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
-import dev.vfyjxf.cloudlib.api.data.handle.DiffHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
-import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
 import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.api.network.FlowEncoder;
 import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
-import dev.vfyjxf.cloudlib.api.network.expose.DiffLayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeManagement;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
@@ -58,8 +55,8 @@ import java.util.function.Consumer;
  * that asks the block kind for this position is served what the server declares — gated to a loaded
  * chunk within reach of the block, and sent only once the viewer has asked. A value is compared by
  * identity against the one last sent and a handle stores the very instance written to it, so a
- * handle reports a change exactly when one happened. The layer and difference exposes the delegate
- * registers stay entries of the management the legacy primitives read; they are not host channels.
+ * handle reports a change exactly when one happened. The layer exposes the delegate registers stay
+ * entries of the management the legacy primitives read; they are not host channels.
  * <p>
  * A change to an exposed handle still marks this delegate dirty in the per-dimension
  * {@link BlockEntitySyncBatcher}; the batcher no longer sends, the subscription layer serves each
@@ -145,18 +142,6 @@ public final class BlockEntitySync implements ExposeHostSupplier {
 
     public <T, E> LayerExpose<E> layerExpose(String name, Handle<T> handle, FlowHandler<T, E> codec) {
         LayerExpose<E> layer = management.registerExpose(LayerExpose.create(name, management.nextId(), handle, codec));
-        handle.onChange(v -> markDirty());
-        return layer;
-    }
-
-    public <T extends DiffObservable<D>, E, D> DiffLayerExpose<E, D> diffLayerExpose(
-        String name,
-        DiffHandle<T, D> handle,
-        FlowHandler<T, E> codec,
-        UnaryFlowHandler<D> diffCodec
-    ) {
-        DiffLayerExpose<E, D> layer = management
-                .registerExpose(DiffLayerExpose.create(name, management.nextId(), handle, codec, diffCodec));
         handle.onChange(v -> markDirty());
         return layer;
     }

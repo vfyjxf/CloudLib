@@ -2,9 +2,7 @@ package dev.vfyjxf.cloudlib.test.sync;
 
 import dev.vfyjxf.cloudlib.api.data.CheckStrategy;
 import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
-import dev.vfyjxf.cloudlib.api.network.FlowEncoder;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
-import dev.vfyjxf.cloudlib.api.network.expose.DiffLayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
@@ -30,12 +28,10 @@ import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemStackHandler;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import static dev.vfyjxf.cloudlib.api.data.CheckStrategy.primitive;
 import static dev.vfyjxf.cloudlib.api.data.CheckStrategy.sameItemStack;
@@ -135,35 +131,6 @@ public class TestBlockEntity extends BlockEntity {
                 }
                 return stacks;
             }
-        );
-
-        public final DiffLayerExpose<List<ItemStack>, Set<IntObjectPair<ItemStack>>> diffable = diffLayerExpose(
-            "diffable",
-            immutableRefOf(provider.transform),
-            o -> o.transform,
-            FlowEncoder.encoder((byteBuf, element) -> {
-                List<ItemStack> list = IntStream.range(0, element.getSlots()).mapToObj(element::getStackInSlot)
-                        .toList();
-                ItemStack.OPTIONAL_LIST_STREAM_CODEC.encode(byteBuf, list);
-            }),
-            ItemStack.OPTIONAL_LIST_STREAM_CODEC::decode,
-            (byteBuf, element) -> {
-                byteBuf.writeInt(element.size());
-                for (IntObjectPair<ItemStack> stack : element) {
-                    byteBuf.writeInt(stack.leftInt());
-                    ItemStack.OPTIONAL_STREAM_CODEC.encode(byteBuf, stack.right());
-                }
-            },
-            (byteBuf -> {
-                int size = byteBuf.readInt();
-                Set<IntObjectPair<ItemStack>> stacks = new HashSet<>();
-                for (int i = 0; i < size; i++) {
-                    int index = byteBuf.readInt();
-                    ItemStack stack = ItemStack.OPTIONAL_STREAM_CODEC.decode(byteBuf);
-                    stacks.add(IntObjectPair.of(index, stack));
-                }
-                return stacks;
-            })
         );
 
         // endregion
