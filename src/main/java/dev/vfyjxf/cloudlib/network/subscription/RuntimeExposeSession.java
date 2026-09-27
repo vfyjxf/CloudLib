@@ -32,6 +32,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -353,7 +354,9 @@ final class RuntimeExposeSession implements ExposeSession {
             for (ExposeChannelSpec channel : channels) {
                 requested.add(channel.id());
             }
-            this.ids = Set.copyOf(requested);
+            // the declaration order is kept: the request travels in it, so the server assigns the
+            // granted indexes in a stable order and a log or an offer list reads the same every run
+            this.ids = Collections.unmodifiableSet(requested);
         }
 
         Set<Namespace> ids() {
