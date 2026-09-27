@@ -9,6 +9,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeView;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.SubscriptionTestSupport;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.network.payload.ExposeOfferPayload;
 import dev.vfyjxf.cloudlib.network.payload.ExposeReleasePayload;
 import dev.vfyjxf.cloudlib.network.payload.ExposeRevokePayload;
@@ -30,6 +31,7 @@ import net.neoforged.testframework.junit.EphemeralTestServerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -37,6 +39,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -64,9 +67,20 @@ class MenuHostTest {
         menu.requestFromServer();
         scene.pump(alice);
 
+        // The request names its channels in whatever order the client's wanted set yields, and the
+        // protocol promises nothing about that order: an index is the id the values frame will carry,
+        // not a position in the request. What the offer must do is answer each channel once, at an
+        // index of its own, and the client must read the value that index names back into that channel.
+        List<ExposeOffer> offers = scene.outbox.lastOffer(alice).offers();
         assertEquals(
-            List.of(ExposeOffer.granted(menu.countChannel().id(), 0), ExposeOffer.granted(menu.totalChannel().id(), 1)),
-            scene.outbox.lastOffer(alice).offers()
+            Set.of(menu.countChannel().id(), menu.totalChannel().id()),
+            grantedIds(offers),
+            "the offer answers both channels, each granted once"
+        );
+        assertEquals(
+            Set.of(0, 1),
+            grantedIndexes(offers),
+            "the two channels take distinct indexes from zero, in whatever order the request named them"
         );
         assertEquals(1, scene.outbox.payloads(alice, ExposeOfferPayload.class).size());
         assertEquals(List.of(3), menu.countReceived());
@@ -112,6 +126,11 @@ class MenuHostTest {
         assertEquals(List.of(1), menu.countReceived());
         assertEquals(List.of(2), menu.totalReceived());
 
+        List<ExposeOffer> first = scene.outbox.lastOffer(alice).offers();
+        int countAt = grantedIndex(first, menu.countChannel().id());
+        int totalAt = grantedIndex(first, menu.totalChannel().id());
+        assertNotEquals(countAt, totalAt, "the two channels were granted distinct indexes");
+
         scene.runtime.revoke(subject, alice, Set.of(menu.countChannel().id()));
         scene.pump(alice);
         scene.outbox.clear();
@@ -120,9 +139,19 @@ class MenuHostTest {
         scene.clientRuntime.tick();
         scene.pump(alice);
 
+        // Whatever order the request named them, a channel the client kept must hold the index it was
+        // granted at, and the channel the server took away must come back at one of its own.
         List<ExposeOffer> offers = scene.outbox.lastOffer(alice).offers();
-        assertTrue(offers.contains(ExposeOffer.granted(menu.countChannel().id(), 2)));
-        assertTrue(offers.contains(ExposeOffer.granted(menu.totalChannel().id(), 1)));
+        assertEquals(
+            totalAt,
+            grantedIndex(offers, menu.totalChannel().id()),
+            "a channel keeps the index it was granted at"
+        );
+        assertNotEquals(
+            totalAt,
+            grantedIndex(offers, menu.countChannel().id()),
+            "the channel the server took away comes back at an index of its own"
+        );
 
         menu.count(5);
         menu.total(6);
@@ -223,6 +252,32 @@ class MenuHostTest {
     private static ExposeSubject<Integer> subject(int containerId) {
         ExposeKind<Integer> menu = ExposeKinds.menu();
         return ExposeSubject.of(menu, containerId);
+    }
+
+    /** The ids an offer granted, read as a set: which channel was answered, not where it was named. */
+    private static Set<Namespace> grantedIds(List<ExposeOffer> offers) {
+        Set<Namespace> ids = new HashSet<>();
+        for (ExposeOffer offer : offers) {
+            if (offer.decision() == ExposeOffer.Decision.granted) ids.add(offer.id());
+        }
+        return ids;
+    }
+
+    /** The indexes an offer granted, one per granted channel. */
+    private static Set<Integer> grantedIndexes(List<ExposeOffer> offers) {
+        Set<Integer> indexes = new HashSet<>();
+        for (ExposeOffer offer : offers) {
+            if (offer.decision() == ExposeOffer.Decision.granted) indexes.add(offer.index());
+        }
+        return indexes;
+    }
+
+    /** The index an offer granted {@code id} at. */
+    private static int grantedIndex(List<ExposeOffer> offers, Namespace id) {
+        for (ExposeOffer offer : offers) {
+            if (offer.decision() == ExposeOffer.Decision.granted && offer.id().equals(id)) return offer.index();
+        }
+        throw new AssertionError(id + " was not granted");
     }
 
     /**
