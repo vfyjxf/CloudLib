@@ -11,6 +11,11 @@ import dev.vfyjxf.cloudlib.network.payload.ContainerContentsPayload;
 import dev.vfyjxf.cloudlib.network.payload.ContainerQueryPayload;
 import dev.vfyjxf.cloudlib.network.payload.EntityContainerContentsPayload;
 import dev.vfyjxf.cloudlib.network.payload.EntityContainerQueryPayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeOfferPayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeReleasePayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeRequestPayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeRevokePayload;
+import dev.vfyjxf.cloudlib.network.payload.ExposeValuesPayload;
 import dev.vfyjxf.cloudlib.network.payload.MenuDataReversedPacket;
 import dev.vfyjxf.cloudlib.network.payload.MenuSyncDownstreamPacket;
 import dev.vfyjxf.cloudlib.util.Locations;
@@ -34,12 +39,17 @@ public class CloudlibPayloads {
         BlockEntitySyncPacket.info.registerPlay(registrar);
         ContainerContentsPayload.info.registerPlay(registrar);
         EntityContainerContentsPayload.info.registerPlay(registrar);
+        ExposeOfferPayload.info.registerPlay(registrar);
+        ExposeValuesPayload.info.registerPlay(registrar);
+        ExposeRevokePayload.info.registerPlay(registrar);
         // endregion
 
         // region play 2 server
         BlockEntityReversedPacket.info.registerPlay(registrar);
         ContainerQueryPayload.info.registerPlay(registrar);
         EntityContainerQueryPayload.info.registerPlay(registrar);
+        ExposeRequestPayload.info.registerPlay(registrar);
+        ExposeReleasePayload.info.registerPlay(registrar);
         // endregion
     }
 
