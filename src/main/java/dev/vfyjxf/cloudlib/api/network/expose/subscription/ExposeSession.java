@@ -1,6 +1,8 @@
 package dev.vfyjxf.cloudlib.api.network.expose.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelSpec;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeSubscriptionSeam;
 import dev.vfyjxf.cloudlib.api.data.handle.Subscription;
 import dev.vfyjxf.cloudlib.network.subscription.ExposeClientRuntime;
@@ -73,9 +75,9 @@ public interface ExposeSession {
      * Asks the server for exactly these channels, replacing what this session asked for before. The
      * same set asked for twice sends nothing the second time.
      *
-     * @param channels the channels to ask for
+     * @param channels the channels to ask for, plain or layer alike: an offer names a channel by id
      */
-    void request(Collection<? extends ExposeChannel<?>> channels);
+    void request(Collection<? extends ExposeChannelSpec> channels);
 
     /**
      * @param channel a channel this session asked for or was served
@@ -83,6 +85,14 @@ public interface ExposeSession {
      * @return the value that arrived for it, or null while none has
      */
     <T> @Nullable T value(ExposeChannel<T> channel);
+
+    /**
+     * @param channel a layer channel this session asked for or was served
+     * @param <T>     the type the server holds
+     * @param <E>     the type the client reads
+     * @return the decoded value that arrived for it, or null while none has
+     */
+    <T, E> @Nullable E value(ExposeLayerChannel<T, E> channel);
 
     /**
      * @param listener reads every offer the server sends for this subject

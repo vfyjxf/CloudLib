@@ -2,8 +2,11 @@ package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelRegistry;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
+import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDelivery;
@@ -11,6 +14,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGate;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGates;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKindRegistry;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.SubscriptionTestSupport;
@@ -45,6 +49,23 @@ final class RuntimeTestSupport {
 
     static final StreamCodec<RegistryFriendlyByteBuf, Integer> locatorCodec = StreamCodec
             .of((buffer, value) -> buffer.writeVarInt(value), buffer -> buffer.readVarInt());
+
+    /**
+     * How a server's live text travels to a client that reads its length: the object the server holds
+     * is never what arrives.
+     */
+    static final FlowHandler<String, Integer> textLengthCodec = new FlowHandler<>() {
+
+        @Override
+        public void encode(RegistryFriendlyByteBuf buffer, String value) {
+            buffer.writeUtf(value);
+        }
+
+        @Override
+        public Integer decode(RegistryFriendlyByteBuf buffer) {
+            return buffer.readUtf().length();
+        }
+    };
 
     private static final int maxPumpRounds = 64;
 
@@ -153,6 +174,18 @@ final class RuntimeTestSupport {
         return channel;
     }
 
+    /**
+     * @param path  the path of the channel, made unique with a counter
+     * @param codec how the server's value travels: encoded on the server side, decoded on the client
+     * @param <T>   the type the server holds
+     * @param <E>   the type the client reads
+     * @return a layer channel declared in the test namespace
+     */
+    <T, E> ExposeLayerChannel<T, E> layerChannel(String path, FlowHandler<T, E> codec) {
+        return ExposeChannelRegistry
+                .register(ExposeLayerChannel.of(Namespace.of("cloudlib-test", path + names.incrementAndGet()), codec));
+    }
+
     ExposeKind<Integer> kind(int locator) {
         Namespace kindId = Namespace.of("cloudlib-test", "kind" + names.incrementAndGet());
         return ExposeKindRegistry.register(
@@ -165,11 +198,11 @@ final class RuntimeTestSupport {
         );
     }
 
-    Host host(ExposeKind<Integer> kind, int locator, ExposeChannelBinding<?>... bindings) {
+    Host host(ExposeKind<Integer> kind, int locator, ExposeBinding<?>... bindings) {
         return host(kind, locator, new Vec3(0.5, 64.5, 0.5), bindings);
     }
 
-    Host host(ExposeKind<Integer> kind, int locator, Vec3 anchor, ExposeChannelBinding<?>... bindings) {
+    Host host(ExposeKind<Integer> kind, int locator, Vec3 anchor, ExposeBinding<?>... bindings) {
         Host host = new Host(kind, locator, List.of(bindings), level, anchor);
         hostsByKind.put(kind.id(), host);
         return host;
@@ -184,6 +217,15 @@ final class RuntimeTestSupport {
         return new ExposeChannelBinding<>(channel, value, gate, delivery);
     }
 
+    static <T, E> ExposeLayerBinding<T, E> layerBinding(
+        ExposeLayerChannel<T, E> channel,
+        ValueSupplier<T> value,
+        ExposeGate gate,
+        ExposeDelivery delivery
+    ) {
+        return new ExposeLayerBinding<>(channel, value, gate, delivery);
+    }
+
     static final class Host implements ExposeLocatedHost {
 
         private final ExposeKind<Integer> kind;
@@ -196,14 +238,14 @@ final class RuntimeTestSupport {
         private Host(
             ExposeKind<Integer> kind,
             int locator,
-            List<ExposeChannelBinding<?>> bindings,
+            List<ExposeBinding<?>> bindings,
             ServerLevel level,
             Vec3 anchor
         ) {
             this.kind = kind;
             this.locator = locator;
             ExposeCatalog.Builder builder = ExposeCatalog.builder();
-            for (ExposeChannelBinding<?> binding : bindings) builder.bind(binding);
+            for (ExposeBinding<?> binding : bindings) builder.bind(binding);
             this.catalog = builder.build();
             this.level = level;
             this.anchor = anchor;

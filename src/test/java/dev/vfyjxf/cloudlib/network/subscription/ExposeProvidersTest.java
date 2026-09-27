@@ -1,9 +1,17 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelSpec;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeScope;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeScopes;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeSource;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGates;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeOffer;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.SubscriptionTestSupport;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.BlockPos;
@@ -16,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -68,6 +77,37 @@ class ExposeProvidersTest {
 
         assertEquals(List.of(ExposeOffer.granted(progress.id(), 0)), scene.outbox.lastOffer(alice).offers());
         assertEquals(42, SubjectTestSupport.value(SubjectTestSupport.readValues(scene, alice, progress, 0)));
+    }
+
+    @Test
+    void aProviderCanDeclareALayerChannelAndServesIt(MinecraftServer server) {
+        RuntimeTestSupport scene = RuntimeTestSupport.of(server);
+        ExposeLayerChannel<String, Integer> banner = scene.layerChannel("banner", RuntimeTestSupport.textLengthCodec);
+        ExposeProviders.register(
+            ExposeKinds.block(),
+            ExposeProviders.provider(Namespace.of("cloudlib-test", "layer_furnace")).channel(banner)
+                    .gate(ExposeGates.always()).supply((level, pos, state, blockEntity) -> "cloudsmith").build()
+        );
+        BlockPos pos = SubjectTestSupport.ownSpot(scene.level);
+        SubjectTestSupport.placeBlock(server, scene.level, pos, Blocks.FURNACE.defaultBlockState());
+        ServerPlayer alice = scene.viewer();
+        ExposeSubject<BlockPos> subject = ExposeSubject.of(ExposeKinds.block(), pos);
+        ExposeLayerBinding<String, Integer> declaration = RuntimeTestSupport
+                .layerBinding(banner, () -> null, ExposeGates.always(), ExposeDeliveries.onRequest());
+
+        ExposeScope scope = ExposeScopes.open(
+            subject,
+            Map.<ExposeChannelSpec, ExposeSource<?>>of(banner, new ExposeSource.Served<>(declaration)),
+            scene.clientRuntime::subscribe
+        );
+        scene.pump(alice);
+
+        assertEquals(
+            Integer.valueOf(10),
+            scope.handle(banner).get(),
+            "the block's reading arrives in its decoded form"
+        );
+        scope.close();
     }
 
     @Test

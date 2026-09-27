@@ -11,6 +11,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeFrame;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeTable;
 import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
@@ -237,14 +238,9 @@ final class SubjectTestSupport {
      * @param bindings the channels it declares
      * @return a host over those channels
      */
-    static ExposeHost host(
-        ServerLevel level,
-        ExposeSubject<?> subject,
-        Vec3 anchor,
-        ExposeChannelBinding<?>... bindings
-    ) {
+    static ExposeHost host(ServerLevel level, ExposeSubject<?> subject, Vec3 anchor, ExposeBinding<?>... bindings) {
         ExposeCatalog.Builder catalog = ExposeCatalog.builder();
-        for (ExposeChannelBinding<?> binding : bindings) catalog.bind(binding);
+        for (ExposeBinding<?> binding : bindings) catalog.bind(binding);
         return new TestHost(subject, catalog.build(), level, anchor);
     }
 

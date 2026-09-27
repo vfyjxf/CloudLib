@@ -2,7 +2,7 @@ package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
-import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeOffer;
@@ -90,7 +90,7 @@ class BlockEntityHostTest {
         ExposeChannel<Integer> count = SubjectTestSupport.intChannel(machine, "count");
         ServerPlayer alice = scene.viewer();
         ExposeHost host = machine.host();
-        ExposeChannelBinding<?> binding = Checks.checkNotNull(host.catalog().get(count.id()), "the count channel");
+        ExposeBinding<?> binding = Checks.checkNotNull(host.catalog().get(count.id()), "the count channel");
         ExposeView there = SubscriptionTestSupport.view(alice, scene.level, Vec3.atCenterOf(pos));
 
         assertEquals(host, machine.sync().host());
@@ -130,8 +130,7 @@ class BlockEntityHostTest {
             Blocks.CHEST.defaultBlockState()
         );
         ExposeChannel<Integer> count = SubjectTestSupport.intChannel(machine.sync(), "count");
-        ExposeChannelBinding<?> binding = Checks
-                .checkNotNull(machine.host().catalog().get(count.id()), "the count channel");
+        ExposeBinding<?> binding = Checks.checkNotNull(machine.host().catalog().get(count.id()), "the count channel");
 
         assertEquals(machine.sync().host(), machine.host());
         assertEquals(count, binding.channel());

@@ -22,6 +22,18 @@ public interface ExposeScope extends AutoCloseable {
     <T> ReadOnlyHandle<T> handle(ExposeChannel<T> channel);
 
     /**
+     * The same answer for a layer channel, whose handle carries what a client reads rather than what
+     * the server holds.
+     *
+     * @param channel a layer channel this scope was opened with
+     * @param <T>     the type the server holds
+     * @param <E>     the type the client reads
+     * @return the handle this scope resolved for the channel
+     * @throws IllegalArgumentException if the scope was not opened with that channel
+     */
+    <T, E> ReadOnlyHandle<E> handle(ExposeLayerChannel<T, E> channel);
+
+    /**
      * The value version of this scope, first advancing its local sources. A local source counts as
      * moved when its supplier now yields a value different from the one it last published, and a
      * supplier that reports no value yet publishes nothing. Any handle of this scope that changes

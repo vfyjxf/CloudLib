@@ -16,10 +16,10 @@ import java.util.Map;
  */
 public final class ExposeCatalog {
 
-    private final List<ExposeChannelBinding<?>> bindings;
-    private final Map<Namespace, ExposeChannelBinding<?>> byId;
+    private final List<ExposeBinding<?>> bindings;
+    private final Map<Namespace, ExposeBinding<?>> byId;
 
-    private ExposeCatalog(List<ExposeChannelBinding<?>> bindings, Map<Namespace, ExposeChannelBinding<?>> byId) {
+    private ExposeCatalog(List<ExposeBinding<?>> bindings, Map<Namespace, ExposeBinding<?>> byId) {
         this.bindings = bindings;
         this.byId = byId;
     }
@@ -34,7 +34,7 @@ public final class ExposeCatalog {
     /**
      * @return the declared channels in declaration order, immutable
      */
-    public List<ExposeChannelBinding<?>> bindings() {
+    public List<ExposeBinding<?>> bindings() {
         return bindings;
     }
 
@@ -42,7 +42,7 @@ public final class ExposeCatalog {
      * @param id the channel id to look up
      * @return the binding declared for that channel, or null when the catalog holds none
      */
-    public @Nullable ExposeChannelBinding<?> get(Namespace id) {
+    public @Nullable ExposeBinding<?> get(Namespace id) {
         Checks.checkNotNull(id, "id");
         return byId.get(id);
     }
@@ -60,7 +60,7 @@ public final class ExposeCatalog {
      */
     public static final class Builder {
 
-        private final Map<Namespace, ExposeChannelBinding<?>> channels = new LinkedHashMap<>();
+        private final Map<Namespace, ExposeBinding<?>> channels = new LinkedHashMap<>();
 
         private Builder() {}
 
@@ -69,7 +69,7 @@ public final class ExposeCatalog {
          * @return this builder
          * @throws IllegalArgumentException if a channel with that id is already declared
          */
-        public Builder bind(ExposeChannelBinding<?> binding) {
+        public Builder bind(ExposeBinding<?> binding) {
             Checks.checkNotNull(binding, "binding");
             Namespace id = binding.channel().id();
             if (channels.putIfAbsent(id, binding) != null) {

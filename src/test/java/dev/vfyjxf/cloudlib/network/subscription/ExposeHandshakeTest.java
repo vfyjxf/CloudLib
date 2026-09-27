@@ -1,6 +1,8 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelSpec;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeScope;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeScopes;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeSource;
@@ -9,6 +11,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGates;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeOffer;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeState;
@@ -22,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -59,7 +63,7 @@ class ExposeHandshakeTest {
 
         ExposeScope scope = ExposeScopes.open(
             subject,
-            Map.<ExposeChannel<?>, ExposeSource<?>>of(progress, new ExposeSource.Served<>(binding)),
+            Map.<ExposeChannelSpec, ExposeSource<?>>of(progress, new ExposeSource.Served<>(binding)),
             scene.clientRuntime::subscribe
         );
         scene.pump(alice);
@@ -259,6 +263,43 @@ class ExposeHandshakeTest {
 
         assertEquals(Integer.valueOf(11), session.value(first));
         assertEquals(Integer.valueOf(12), session.value(second));
+    }
+
+    @Test
+    void aServedLayerChannelCarriesTheServersLiveValueInTheClientsForm(MinecraftServer server) {
+        RuntimeTestSupport scene = RuntimeTestSupport.of(server);
+        ExposeLayerChannel<String, Integer> banner = scene.layerChannel("banner", RuntimeTestSupport.textLengthCodec);
+        RuntimeTestSupport.Value<String> live = new RuntimeTestSupport.Value<>("cloudsmith");
+        ExposeKind<Integer> kind = scene.kind(25);
+        ExposeLayerBinding<String, Integer> binding = RuntimeTestSupport
+                .layerBinding(banner, live, ExposeGates.always(), ExposeDeliveries.onRequest());
+        scene.host(kind, 25, binding);
+        ServerPlayer alice = scene.viewer();
+        ExposeSubject<Integer> subject = ExposeSubject.of(kind, 25);
+
+        ExposeScope scope = ExposeScopes.open(
+            subject,
+            Map.<ExposeChannelSpec, ExposeSource<?>>of(banner, new ExposeSource.Served<>(binding)),
+            scene.clientRuntime::subscribe
+        );
+        scene.pump(alice);
+
+        ReadOnlyHandle<Integer> handle = scope.handle(banner);
+        assertTrue(live.get() instanceof String, "the server holds the object itself");
+        assertEquals(Integer.valueOf(10), handle.get(), "the client reads the form the codec derived");
+        assertEquals(
+            Integer.class,
+            Objects.requireNonNull(handle.get()).getClass(),
+            "the object the server holds is not what arrived"
+        );
+
+        live.set("clouds");
+        scene.tick();
+        scene.pump(alice);
+
+        assertEquals(Integer.valueOf(6), handle.get(), "the live object reaches the client re-derived");
+
+        scope.close();
     }
 
     @Test

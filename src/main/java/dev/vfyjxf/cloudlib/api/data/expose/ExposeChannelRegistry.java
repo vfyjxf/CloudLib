@@ -20,15 +20,15 @@ import java.util.Map;
 @ApiStatus.Internal
 public final class ExposeChannelRegistry {
 
-    private static final Map<Namespace, ExposeChannel<?>> channels = new HashMap<>();
+    private static final Map<Namespace, ExposeChannelSpec> channels = new HashMap<>();
 
     /**
      * @param channel the channel to declare
-     * @param <T>     the value type of that channel
+     * @param <C>     the kind of channel, which the caller gets back unchanged
      * @return the registered channel
      * @throws IllegalArgumentException if another channel is already declared under that id
      */
-    public static <T> ExposeChannel<T> register(ExposeChannel<T> channel) {
+    public static <C extends ExposeChannelSpec> C register(C channel) {
         Checks.checkNotNull(channel, "channel");
         if (channels.containsKey(channel.id())) {
             throw new IllegalArgumentException("Channel with id " + channel.id() + " already exists");
@@ -41,7 +41,7 @@ public final class ExposeChannelRegistry {
      * @param id the channel id to look up
      * @return the channel declared under {@code id}, or null when none is
      */
-    public static @Nullable ExposeChannel<?> get(Namespace id) {
+    public static @Nullable ExposeChannelSpec get(Namespace id) {
         Checks.checkNotNull(id, "id");
         return channels.get(id);
     }

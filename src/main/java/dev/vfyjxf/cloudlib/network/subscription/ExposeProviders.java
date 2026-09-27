@@ -1,7 +1,10 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelSpec;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
 import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
@@ -10,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGate;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -99,7 +103,7 @@ public final class ExposeProviders {
         boolean served = false;
         for (ExposeProvider<?> provider : forKind.values()) {
             @Nullable
-            ExposeChannelBinding<?> binding = provider.bind(level, pos, state, blockEntity);
+            ExposeBinding<?> binding = provider.bind(level, pos, state, blockEntity);
             if (binding == null) continue;
             catalog.bind(binding);
             served = true;
@@ -115,10 +119,11 @@ public final class ExposeProviders {
     }
 
     /**
-     * Reads the value one channel carries for a block, or answers null when the channel is not part
-     * of that block's catalog.
+     * Reads the server-side value one channel carries for a block, or answers null when the channel is
+     * not part of that block's catalog. For a layer channel this is the value the server holds, the one
+     * its codec then writes in the form a client reads.
      *
-     * @param <T> the value type of the channel
+     * @param <T> the type the server holds
      */
     @FunctionalInterface
     public interface BlockSupply<T> {
@@ -128,7 +133,8 @@ public final class ExposeProviders {
          * @param pos         the block's position
          * @param state       the block state there
          * @param blockEntity the block entity there, or null when the block has none
-         * @return the channel's current value, or null when this block serves no such channel
+         * @return the channel's current server-side value, or null when this block serves no such
+         *         channel
          */
         @Nullable
         T supply(ServerLevel level, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity);
@@ -136,24 +142,25 @@ public final class ExposeProviders {
 
     /**
      * A declared provider: the channel it serves, how that channel is gated and delivered, and the
-     * extractor that produces its value.
+     * extractor that produces its value. The channel is either kind, and the extractor answers the
+     * type its server side holds.
      *
      * @param id       the provider's identity
      * @param channel  the channel the provider serves
      * @param gate     whether a value of the channel may be sent to a viewer
      * @param delivery when the server sends it
      * @param supply   reads the value from the block
-     * @param <T>      the value type of the channel
+     * @param <T>      the type the server holds
      */
     public record ExposeProvider<T>(
         Namespace id,
-        ExposeChannel<T> channel,
+        ExposeChannelSpec channel,
         ExposeGate gate,
         ExposeDelivery delivery,
         BlockSupply<T> supply
     ) {
 
-        private @Nullable ExposeChannelBinding<T> bind(
+        private @Nullable ExposeBinding<?> bind(
             ServerLevel level,
             BlockPos pos,
             BlockState state,
@@ -162,13 +169,33 @@ public final class ExposeProviders {
             if (supply.supply(level, pos, state, blockEntity) == null) return null;
             ValueSupplier<T> value = () -> supply
                     .supply(level, pos, level.getBlockState(pos), level.getBlockEntity(pos));
-            return new ExposeChannelBinding<>(channel, value, gate, delivery);
+            return bindingOf(channel, value, gate, delivery);
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <T> ExposeBinding<?> bindingOf(
+            ExposeChannelSpec channel,
+            ValueSupplier<T> value,
+            ExposeGate gate,
+            ExposeDelivery delivery
+        ) {
+            // A declaration's extractor answers exactly the server-side type of the channel it named —
+            // a plain channel's whole value type, a layer channel's held type — so telling the two
+            // kinds apart is enough to reach that type again: the casts only republish what the
+            // channel the declaration carries already holds.
+            return switch (channel) {
+                case ExposeChannel<?> plain ->
+                    new ExposeChannelBinding<>((ExposeChannel<T>) plain, value, gate, delivery);
+                case ExposeLayerChannel<?, ?> layer ->
+                    new ExposeLayerBinding<>((ExposeLayerChannel<T, ?>) layer, value, gate, delivery);
+            };
         }
     }
 
     /**
-     * One provider being declared. Its channel is named first, which fixes the value type every later
-     * step of the declaration is held to.
+     * One provider being declared. Its channel is named first, which fixes the server-side type every
+     * later step of the declaration is held to — a plain channel's whole value type, a layer channel's
+     * held type.
      */
     public static final class Declarations {
 
@@ -179,11 +206,22 @@ public final class ExposeProviders {
         }
 
         /**
-         * @param channel the channel the provider serves
+         * @param channel the plain channel the provider serves
          * @param <T>     the value type of that channel
          * @return the declaration of that channel's provider
          */
         public <T> Builder<T> channel(ExposeChannel<T> channel) {
+            Checks.checkNotNull(channel, "channel");
+            return new Builder<>(id, channel);
+        }
+
+        /**
+         * @param channel the layer channel the provider serves
+         * @param <T>     the type the server holds
+         * @param <E>     the type the client reads
+         * @return the declaration of that channel's provider
+         */
+        public <T, E> Builder<T> channel(ExposeLayerChannel<T, E> channel) {
             Checks.checkNotNull(channel, "channel");
             return new Builder<>(id, channel);
         }
@@ -193,17 +231,17 @@ public final class ExposeProviders {
      * The rest of a provider's declaration. What is left out falls back to the block kind's default
      * gate and to sending only once a viewer has asked.
      *
-     * @param <T> the value type of the channel
+     * @param <T> the type the channel's server side holds
      */
     public static final class Builder<T> {
 
         private final Namespace id;
-        private final ExposeChannel<T> channel;
+        private final ExposeChannelSpec channel;
         private @Nullable ExposeGate gate;
         private @Nullable ExposeDelivery delivery;
         private @Nullable BlockSupply<T> supply;
 
-        private Builder(Namespace id, ExposeChannel<T> channel) {
+        private Builder(Namespace id, ExposeChannelSpec channel) {
             this.id = id;
             this.channel = channel;
         }

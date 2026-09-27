@@ -4,8 +4,11 @@ import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 
 /**
- * A data point that can be asked for. Its type parameter is its value type, and the same {@code T}
- * runs from the declaration to the handle a presenter reads.
+ * A data point the server holds and a client reads alike. Its type parameter is its value type, and
+ * the same {@code T} runs from the declaration to the handle a presenter reads.
+ * <p>
+ * This is the plain kind of {@link ExposeChannelSpec}: what the server holds is what a client reads.
+ * A data point whose two ends hold different things is an {@link ExposeLayerChannel}.
  * <p>
  * A channel is a first-class value an author keeps as a constant and passes around, so no lookup can
  * lose the type argument. The engine's wiring may hold a registry of channels; that registry is its
@@ -15,7 +18,7 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
  * @param codec how a value of this data point travels over the wire
  * @param <T>   the value type
  */
-public record ExposeChannel<T>(Namespace id, UnaryFlowHandler<T> codec) {
+public record ExposeChannel<T>(Namespace id, UnaryFlowHandler<T> codec) implements ExposeChannelSpec {
 
     /**
      * @param id    the identity of the data point

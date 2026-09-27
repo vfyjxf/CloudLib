@@ -16,6 +16,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.ExposeManagement;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
 import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
@@ -168,8 +169,8 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
         catalog = null;
     }
 
-    private List<ExposeChannelBinding<?>> bindings() {
-        List<ExposeChannelBinding<?>> declared = new ArrayList<>(relays.size());
+    private List<ExposeBinding<?>> bindings() {
+        List<ExposeBinding<?>> declared = new ArrayList<>(relays.size());
         for (Relay<?> relay : relays.values()) declared.add(relay.binding());
         return List.copyOf(declared);
     }

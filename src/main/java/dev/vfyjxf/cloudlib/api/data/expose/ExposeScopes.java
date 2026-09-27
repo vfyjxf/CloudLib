@@ -20,7 +20,7 @@ public final class ExposeScopes {
      */
     public static <S> ExposeScope open(
         S subject,
-        Map<ExposeChannel<?>, ExposeSource<?>> sources,
+        Map<ExposeChannelSpec, ExposeSource<?>> sources,
         ExposeSubscriptionSeam<S> seam
     ) {
         return new ResolvedExposeScope<>(subject, sources, seam);

@@ -8,7 +8,8 @@ import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
  * and when.
  * <p>
  * The record's type parameter ties the channel to its supplier, so a channel of one value type cannot
- * be bound to a supplier of another: a mismatched binding does not compile.
+ * be bound to a supplier of another: a mismatched binding does not compile. This is the plain kind of
+ * {@link ExposeBinding}, where what the server holds is what a client reads.
  *
  * @param channel  the channel being served
  * @param value    reads the server-side value of that channel
@@ -21,4 +22,4 @@ public record ExposeChannelBinding<T>(
     ValueSupplier<T> value,
     ExposeGate gate,
     ExposeDelivery delivery
-) {}
+) implements ExposeBinding<T> {}

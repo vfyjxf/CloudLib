@@ -2,15 +2,19 @@ package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelRegistry;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelSpec;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeLayerChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeSubscription;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
 import dev.vfyjxf.cloudlib.api.data.handle.ReadOnlyHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Subscription;
+import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
 import dev.vfyjxf.cloudlib.api.event.SimpleEvent;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeFrame;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeTable;
-import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeOffer;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeState;
@@ -51,7 +55,7 @@ final class RuntimeExposeSession implements ExposeSession {
 
     private final ExposeClientRuntime runtime;
     private final ExposeSubject<?> subject;
-    private final Map<Namespace, ExposeChannel<?>> channels = new LinkedHashMap<>();
+    private final Map<Namespace, ExposeChannelSpec> channels = new LinkedHashMap<>();
     private final Map<Namespace, Handle<?>> handles = new LinkedHashMap<>();
     private final Map<Namespace, Integer> indexes = new LinkedHashMap<>();
     private final Set<Namespace> direct = new LinkedHashSet<>();
@@ -87,10 +91,10 @@ final class RuntimeExposeSession implements ExposeSession {
     }
 
     @Override
-    public void request(Collection<? extends ExposeChannel<?>> requested) {
+    public void request(Collection<? extends ExposeChannelSpec> requested) {
         Checks.checkNotNull(requested, "requested");
         Set<Namespace> next = new LinkedHashSet<>();
-        for (ExposeChannel<?> channel : requested) {
+        for (ExposeChannelSpec channel : requested) {
             Checks.checkNotNull(channel, "channel");
             channels.put(channel.id(), channel);
             next.add(channel.id());
@@ -108,6 +112,16 @@ final class RuntimeExposeSession implements ExposeSession {
         Handle<?> handle = handles.get(channel.id());
         if (handle == null) return null;
         Handle<T> resolved = resolve(handle);
+        return resolved.get();
+    }
+
+    @Override
+    public <T, E> @Nullable E value(ExposeLayerChannel<T, E> channel) {
+        Checks.checkNotNull(channel, "channel");
+        @Nullable
+        Handle<?> handle = handles.get(channel.id());
+        if (handle == null) return null;
+        Handle<E> resolved = resolve(handle);
         return resolved.get();
     }
 
@@ -133,6 +147,14 @@ final class RuntimeExposeSession implements ExposeSession {
         return handleOf(channel);
     }
 
+    <T, E> ReadOnlyHandle<E> handle(ExposeLayerChannel<T, E> channel) {
+        Checks.checkNotNull(channel, "channel");
+        if (!channels.containsKey(channel.id())) {
+            throw new IllegalArgumentException("Channel " + channel.id() + " is not part of this session");
+        }
+        return handleOf(channel);
+    }
+
     @Override
     public void release() {
         if (released) return;
@@ -141,10 +163,10 @@ final class RuntimeExposeSession implements ExposeSession {
         runtime.forget(subject);
     }
 
-    ExposeSubscription open(List<ExposeChannelBinding<?>> bindings) {
-        List<ExposeChannel<?>> requested = new ArrayList<>(bindings.size());
-        for (ExposeChannelBinding<?> binding : bindings) {
-            ExposeChannel<?> channel = binding.channel();
+    ExposeSubscription open(List<ExposeBinding<?>> bindings) {
+        List<ExposeChannelSpec> requested = new ArrayList<>(bindings.size());
+        for (ExposeBinding<?> binding : bindings) {
+            ExposeChannelSpec channel = binding.channel();
             channels.put(channel.id(), channel);
             requested.add(channel);
         }
@@ -253,17 +275,24 @@ final class RuntimeExposeSession implements ExposeSession {
 
     private boolean serve(Namespace id, int index) {
         @Nullable
-        ExposeChannel<?> channel = channelOf(id);
+        ExposeChannelSpec channel = channelOf(id);
         if (channel == null) return false;
         registerMirror(channel, (short) index);
         indexes.put(id, index);
         return true;
     }
 
-    private @Nullable ExposeChannel<?> channelOf(Namespace id) {
+    private @Nullable ExposeChannelSpec channelOf(Namespace id) {
         @Nullable
-        ExposeChannel<?> known = channels.get(id);
+        ExposeChannelSpec known = channels.get(id);
         return known != null ? known : ExposeChannelRegistry.get(id);
+    }
+
+    private void registerMirror(ExposeChannelSpec channel, short index) {
+        switch (channel) {
+            case ExposeChannel<?> plain -> registerMirror(plain, index);
+            case ExposeLayerChannel<?, ?> layer -> registerMirror(layer, index);
+        }
     }
 
     private <T> void registerMirror(ExposeChannel<T> channel, short index) {
@@ -273,11 +302,19 @@ final class RuntimeExposeSession implements ExposeSession {
         mirror.registerExpose(expose);
     }
 
-    private <T> Handle<T> handleOf(ExposeChannel<T> channel) {
+    private <T, E> void registerMirror(ExposeLayerChannel<T, E> channel, short index) {
+        Handle<E> handle = handleOf(channel);
+        LayerExpose<E> expose = LayerExpose
+                .create(channel.id().toString(), index, Snapshot.noneOf(), () -> null, channel.codec());
+        expose.whenReceive(handle::apply);
+        mirror.registerExpose(expose);
+    }
+
+    private <V> Handle<V> handleOf(ExposeChannelSpec channel) {
         @Nullable
         Handle<?> existing = handles.get(channel.id());
         if (existing != null) return resolve(existing);
-        Handle<T> created = Handle.of();
+        Handle<V> created = Handle.of();
         handles.put(channel.id(), created);
         return created;
     }
@@ -294,9 +331,10 @@ final class RuntimeExposeSession implements ExposeSession {
 
     @SuppressWarnings("unchecked")
     private static <T> Handle<T> resolve(Handle<?> handle) {
-        // A handle is stored under exactly the id of the channel it mirrors, and a channel's type
-        // argument is its value type, so the entry read under that id holds that type: the unchecked
-        // cast only republishes the invariant the id carries.
+        // A handle is stored under exactly the id of the channel it mirrors, and a channel names the
+        // type its reader reads — a plain channel's own value type, a layer channel's decoded form — so
+        // the entry read under that id holds that type: the unchecked cast only republishes the
+        // invariant the id carries.
         return (Handle<T>) handle;
     }
 
@@ -309,10 +347,10 @@ final class RuntimeExposeSession implements ExposeSession {
         private final Set<Namespace> ids;
         private boolean closed;
 
-        private SessionSubscription(RuntimeExposeSession session, List<ExposeChannel<?>> channels) {
+        private SessionSubscription(RuntimeExposeSession session, List<ExposeChannelSpec> channels) {
             this.session = session;
             Set<Namespace> requested = new LinkedHashSet<>();
-            for (ExposeChannel<?> channel : channels) {
+            for (ExposeChannelSpec channel : channels) {
                 requested.add(channel.id());
             }
             this.ids = Set.copyOf(requested);
@@ -324,6 +362,15 @@ final class RuntimeExposeSession implements ExposeSession {
 
         @Override
         public <T> ReadOnlyHandle<T> handle(ExposeChannel<T> channel) {
+            Checks.checkNotNull(channel, "channel");
+            if (!ids.contains(channel.id())) {
+                throw new IllegalArgumentException("Channel " + channel.id() + " is not part of this request");
+            }
+            return session.handle(channel);
+        }
+
+        @Override
+        public <T, E> ReadOnlyHandle<E> handle(ExposeLayerChannel<T, E> channel) {
             Checks.checkNotNull(channel, "channel");
             if (!ids.contains(channel.id())) {
                 throw new IllegalArgumentException("Channel " + channel.id() + " is not part of this request");

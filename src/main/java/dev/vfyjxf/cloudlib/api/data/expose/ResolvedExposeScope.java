@@ -5,7 +5,9 @@ import dev.vfyjxf.cloudlib.api.data.handle.ReadOnlyHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Subscription;
 import dev.vfyjxf.cloudlib.api.event.SimpleEvent;
 import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Contract;
@@ -21,16 +23,16 @@ import java.util.function.Consumer;
 @ApiStatus.Internal
 final class ResolvedExposeScope<S> implements ExposeScope {
 
-    private final Map<ExposeChannel<?>, ReadOnlyHandle<?>> handles = new LinkedHashMap<>();
+    private final Map<ExposeChannelSpec, ReadOnlyHandle<?>> handles = new LinkedHashMap<>();
     private final List<LocalHandle<?>> localHandles = new ArrayList<>();
     private final List<Subscription> listeners = new ArrayList<>();
     private final @Nullable ExposeSubscription subscription;
     private long revision;
     private boolean closed;
 
-    ResolvedExposeScope(S subject, Map<ExposeChannel<?>, ExposeSource<?>> sources, ExposeSubscriptionSeam<S> seam) {
-        List<ExposeChannelBinding<?>> served = new ArrayList<>();
-        for (Map.Entry<ExposeChannel<?>, ExposeSource<?>> entry : sources.entrySet()) {
+    ResolvedExposeScope(S subject, Map<ExposeChannelSpec, ExposeSource<?>> sources, ExposeSubscriptionSeam<S> seam) {
+        List<ExposeBinding<?>> served = new ArrayList<>();
+        for (Map.Entry<ExposeChannelSpec, ExposeSource<?>> entry : sources.entrySet()) {
             ExposeSource<?> source = entry.getValue();
             if (source instanceof ExposeSource.Computed<?> computed) {
                 LocalHandle<?> handle = new LocalHandle<>(computed.supplier());
@@ -45,20 +47,20 @@ final class ResolvedExposeScope<S> implements ExposeScope {
         } else {
             ExposeSubscription opened = seam.subscribe(subject, served);
             subscription = opened;
-            for (ExposeChannelBinding<?> binding : served) {
-                bind(binding.channel(), opened.handle(binding.channel()));
+            for (ExposeBinding<?> binding : served) {
+                attach(opened, binding);
             }
         }
     }
 
     @Override
     public <T> ReadOnlyHandle<T> handle(ExposeChannel<T> channel) {
-        @Nullable
-        ReadOnlyHandle<?> handle = handles.get(channel);
-        if (handle == null) {
-            throw new IllegalArgumentException("Channel " + channel.id() + " is not part of this scope");
-        }
-        return resolve(handle);
+        return resolve(handleOf(channel));
+    }
+
+    @Override
+    public <T, E> ReadOnlyHandle<E> handle(ExposeLayerChannel<T, E> channel) {
+        return resolve(handleOf(channel));
     }
 
     @Override
@@ -86,16 +88,33 @@ final class ResolvedExposeScope<S> implements ExposeScope {
         }
     }
 
-    private void bind(ExposeChannel<?> channel, ReadOnlyHandle<?> handle) {
+    private void bind(ExposeChannelSpec channel, ReadOnlyHandle<?> handle) {
         handles.put(channel, handle);
         listeners.add(handle.onChange(value -> revision++));
     }
 
+    private void attach(ExposeSubscription opened, ExposeBinding<?> binding) {
+        switch (binding) {
+            case ExposeChannelBinding<?> plain -> bind(plain.channel(), opened.handle(plain.channel()));
+            case ExposeLayerBinding<?, ?> layer -> bind(layer.channel(), opened.handle(layer.channel()));
+        }
+    }
+
+    private ReadOnlyHandle<?> handleOf(ExposeChannelSpec channel) {
+        @Nullable
+        ReadOnlyHandle<?> handle = handles.get(channel);
+        if (handle == null) {
+            throw new IllegalArgumentException("Channel " + channel.id() + " is not part of this scope");
+        }
+        return handle;
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> ReadOnlyHandle<T> resolve(ReadOnlyHandle<?> handle) {
-        // A handle is stored under exactly the channel it was resolved for, and a channel's type
-        // argument is its value type, so the entry read under a channel key is a ReadOnlyHandle<T>
-        // for that channel's T: the unchecked cast only republishes an invariant the key holds.
+        // A handle is stored under exactly the channel it was resolved for, and a channel names the
+        // type its reader reads — a plain channel's own value type, a layer channel's decoded form — so
+        // the entry read under a channel key is a ReadOnlyHandle<T> for that channel's read type: the
+        // unchecked cast only republishes an invariant the key holds.
         return (ReadOnlyHandle<T>) handle;
     }
 

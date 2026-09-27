@@ -1,6 +1,6 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
-import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
@@ -83,7 +83,7 @@ class MenuHostTest {
         ServerPlayer alice = scene.viewer();
         SubjectTestSupport.SyncedMenu menu = SubjectTestSupport.openMenu(alice, scene.clientRuntime, 41);
         ExposeHost host = menu.host();
-        ExposeChannelBinding<?> binding = Checks
+        ExposeBinding<?> binding = Checks
                 .checkNotNull(host.catalog().get(menu.countChannel().id()), "the count channel");
         ExposeView view = SubscriptionTestSupport.view(alice, scene.level, alice.position());
 

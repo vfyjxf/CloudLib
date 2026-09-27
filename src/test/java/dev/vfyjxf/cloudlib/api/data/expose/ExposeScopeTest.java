@@ -2,11 +2,14 @@ package dev.vfyjxf.cloudlib.api.data.expose;
 
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
 import dev.vfyjxf.cloudlib.api.data.handle.ReadOnlyHandle;
+import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.ValueSupplier;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDelivery;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGate;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.jspecify.annotations.Nullable;
@@ -62,6 +65,21 @@ class ExposeScopeTest {
             .of(Namespace.of("test", "served_count"), intCodec);
     private static final ExposeChannel<Label> label = ExposeChannel.of(Namespace.of("test", "label"), labelCodec);
 
+    private static final FlowHandler<Label, Integer> labelLengthCodec = new FlowHandler<>() {
+        @Override
+        public void encode(RegistryFriendlyByteBuf byteBuf, Label value) {
+            byteBuf.writeUtf(value.text());
+        }
+
+        @Override
+        public Integer decode(RegistryFriendlyByteBuf byteBuf) {
+            return byteBuf.readUtf().length();
+        }
+    };
+
+    private static final ExposeLayerChannel<Label, Integer> labelLength = ExposeLayerChannel
+            .of(Namespace.of("test", "label_length"), labelLengthCodec);
+
     private static final ExposeGate allowAll = (view, viewer) -> true;
     private static final ExposeDelivery onRequest = (view, requested) -> requested;
 
@@ -94,7 +112,7 @@ class ExposeScopeTest {
     void aMixedSetRequestsOnlyTheServedChannels() {
         ValueSupplier<Integer> supplier = () -> 3;
         RecordingSeam seam = new RecordingSeam();
-        Map<ExposeChannel<?>, ExposeSource<?>> sources = new LinkedHashMap<>();
+        Map<ExposeChannelSpec, ExposeSource<?>> sources = new LinkedHashMap<>();
         sources.put(counter, new ExposeSource.Computed<>(supplier));
         sources.put(servedCount, new ExposeSource.Served<>(binding(servedCount)));
 
@@ -169,6 +187,22 @@ class ExposeScopeTest {
     }
 
     @Test
+    void aLayerHandleCarriesTheDecodedTypeRatherThanTheServersOwn() {
+        RecordingSeam seam = new RecordingSeam();
+        ExposeSource<Integer> served = new ExposeSource.Served<>(layerBinding());
+
+        try (ExposeScope scope = open(Map.of(labelLength, served), seam)) {
+            assertEquals(List.of(labelLength), seam.requested, "a layer channel is asked for like any other");
+            ReadOnlyHandle<Integer> handle = scope.handle(labelLength);
+            assertNull(handle.get(), "a handle's value may not have arrived yet");
+
+            seam.receive(labelLength, 5);
+
+            assertEquals(5, Objects.requireNonNull(handle.get()), "the handle carries the decoded form");
+        }
+    }
+
+    @Test
     void closingAScopeReleasesTheServedRequest() {
         RecordingSeam seam = new RecordingSeam();
         ExposeSource<Integer> served = new ExposeSource.Served<>(binding(servedCount));
@@ -181,7 +215,7 @@ class ExposeScopeTest {
     }
 
     private static ExposeScope open(
-        Map<ExposeChannel<?>, ExposeSource<?>> sources,
+        Map<ExposeChannelSpec, ExposeSource<?>> sources,
         ExposeSubscriptionSeam<Object> seam
     ) {
         return ExposeScopes.open(subject, sources, seam);
@@ -192,6 +226,11 @@ class ExposeScopeTest {
         return new ExposeChannelBinding<>(channel, value, allowAll, onRequest);
     }
 
+    private static ExposeLayerBinding<Label, Integer> layerBinding() {
+        ValueSupplier<Label> value = () -> new Label("hello");
+        return new ExposeLayerBinding<>(labelLength, value, allowAll, onRequest);
+    }
+
     private record Label(String text) {}
 
     /**
@@ -200,15 +239,15 @@ class ExposeScopeTest {
      */
     private static final class RecordingSeam implements ExposeSubscriptionSeam<Object> {
 
-        private final List<ExposeChannel<?>> requested = new ArrayList<>();
-        private final Map<ExposeChannel<?>, Handle<?>> handles = new LinkedHashMap<>();
+        private final List<ExposeChannelSpec> requested = new ArrayList<>();
+        private final Map<ExposeChannelSpec, Handle<?>> handles = new LinkedHashMap<>();
         private int opens;
         private int closes;
 
         @Override
-        public ExposeSubscription subscribe(Object subject, List<ExposeChannelBinding<?>> bindings) {
+        public ExposeSubscription subscribe(Object subject, List<ExposeBinding<?>> bindings) {
             opens++;
-            for (ExposeChannelBinding<?> binding : bindings) {
+            for (ExposeBinding<?> binding : bindings) {
                 requested.add(binding.channel());
                 handles.put(binding.channel(), Handle.of());
             }
@@ -219,7 +258,11 @@ class ExposeScopeTest {
             typed(channel).apply(value);
         }
 
-        private <T> Handle<T> typed(ExposeChannel<T> channel) {
+        <T, E> void receive(ExposeLayerChannel<T, E> channel, E value) {
+            typed(channel).apply(value);
+        }
+
+        private <T> Handle<T> typed(ExposeChannelSpec channel) {
             @Nullable
             Handle<?> handle = handles.get(channel);
             if (handle == null) {
@@ -237,6 +280,11 @@ class ExposeScopeTest {
 
             @Override
             public <T> ReadOnlyHandle<T> handle(ExposeChannel<T> channel) {
+                return typed(channel);
+            }
+
+            @Override
+            public <T, E> ReadOnlyHandle<E> handle(ExposeLayerChannel<T, E> channel) {
                 return typed(channel);
             }
 

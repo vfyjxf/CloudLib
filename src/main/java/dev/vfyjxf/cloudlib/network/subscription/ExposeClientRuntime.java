@@ -1,7 +1,7 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeSubscription;
-import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKindRegistry;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSession;
@@ -158,7 +158,7 @@ public final class ExposeClientRuntime {
      * @param bindings exactly the served channels of the scope, and no others
      * @return the open subscription, released by {@link ExposeSubscription#close()}
      */
-    public ExposeSubscription subscribe(ExposeSubject<?> subject, List<ExposeChannelBinding<?>> bindings) {
+    public ExposeSubscription subscribe(ExposeSubject<?> subject, List<ExposeBinding<?>> bindings) {
         Checks.checkNotNull(subject, "subject");
         Checks.checkNotNull(bindings, "bindings");
         return sessionFor(subject).open(bindings);

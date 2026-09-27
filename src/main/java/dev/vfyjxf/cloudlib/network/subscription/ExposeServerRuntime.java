@@ -5,10 +5,13 @@ import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeCommon;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeFrame;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeTable;
+import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKindRegistry;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeLayerBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeOffer;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeServer;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
@@ -364,7 +367,7 @@ public final class ExposeServerRuntime implements ExposeServer {
         List<ExposeOffer> offers = new ArrayList<>(wanted.size());
         for (Namespace id : wanted) {
             @Nullable
-            ExposeChannelBinding<?> binding = entry.host.catalog().get(id);
+            ExposeBinding<?> binding = entry.host.catalog().get(id);
             if (binding == null) {
                 offers.add(ExposeOffer.unknown(id));
                 continue;
@@ -391,7 +394,7 @@ public final class ExposeServerRuntime implements ExposeServer {
             if (entry.viewers.containsKey(player.getUUID())) continue;
             ExposeView view = view(entry, player);
             List<Namespace> wanted = new ArrayList<>();
-            for (ExposeChannelBinding<?> binding : entry.bindings) {
+            for (ExposeBinding<?> binding : entry.bindings) {
                 if (!binding.gate().allows(view, player)) continue;
                 if (!binding.delivery().due(view, false)) continue;
                 wanted.add(binding.channel().id());
@@ -404,7 +407,7 @@ public final class ExposeServerRuntime implements ExposeServer {
         List<Namespace> failed = new ArrayList<>();
         for (Namespace id : List.copyOf(viewer.granted.keySet())) {
             @Nullable
-            ExposeChannelBinding<?> binding = entry.host.catalog().get(id);
+            ExposeBinding<?> binding = entry.host.catalog().get(id);
             if (binding == null || !binding.gate().allows(view, viewer.player)) failed.add(id);
         }
         revoke(entry, viewer, failed, ExposeRevokePayload.Reason.gateFailed);
@@ -422,11 +425,11 @@ public final class ExposeServerRuntime implements ExposeServer {
         for (Map.Entry<Namespace, Integer> granted : viewer.granted.entrySet()) {
             @Nullable
             ExposeCommon pendingValue = viewer.table.get((short) (int) granted.getValue());
-            if (!(pendingValue instanceof Expose<?> expose) || !expose.changed()) continue;
+            if (pendingValue == null || !pendingValue.changed()) continue;
             @Nullable
-            ExposeChannelBinding<?> binding = entry.host.catalog().get(granted.getKey());
+            ExposeBinding<?> binding = entry.host.catalog().get(granted.getKey());
             if (binding == null || !binding.delivery().due(view, viewer.wanted.contains(granted.getKey()))) continue;
-            due.registerExpose(expose);
+            due.registerExpose(pendingValue);
         }
         if (!due.hasExpose()) return;
         byte[] frame = writeBytes(buffer -> new ExposeFrame(due).writeChanges(buffer), viewer.player.registryAccess());
@@ -505,7 +508,7 @@ public final class ExposeServerRuntime implements ExposeServer {
     ) {
         ExposeTable sources = new ExposeTable();
         Map<Namespace, ExposeCommon> sourceByChannel = new LinkedHashMap<>();
-        for (ExposeChannelBinding<?> binding : host.catalog().bindings()) {
+        for (ExposeBinding<?> binding : host.catalog().bindings()) {
             sourceByChannel.put(binding.channel().id(), source(sources, sources.nextId(), binding));
         }
         return new HostEntry(
@@ -534,6 +537,24 @@ public final class ExposeServerRuntime implements ExposeServer {
         return table.registerExpose(expose);
     }
 
+    private static <T, E> ExposeCommon source(ExposeTable table, short id, ExposeLayerBinding<T, E> binding) {
+        LayerExpose<E> expose = LayerExpose.create(
+            binding.channel().id().toString(),
+            id,
+            Snapshot.noneOf(),
+            binding.value(),
+            binding.channel().codec()
+        );
+        return table.registerExpose(expose);
+    }
+
+    private static ExposeCommon source(ExposeTable table, short id, ExposeBinding<?> binding) {
+        return switch (binding) {
+            case ExposeChannelBinding<?> plain -> source(table, id, plain);
+            case ExposeLayerBinding<?, ?> layer -> source(table, id, layer);
+        };
+    }
+
     private static ExposeTable derive(HostEntry entry, Map<Namespace, Integer> granted) {
         List<ExposeCommon> sources = new ArrayList<>(granted.size());
         short[] ids = new short[granted.size()];
@@ -551,7 +572,7 @@ public final class ExposeServerRuntime implements ExposeServer {
 
     private static List<Namespace> catalogIds(HostEntry entry) {
         List<Namespace> ids = new ArrayList<>(entry.bindings.size());
-        for (ExposeChannelBinding<?> binding : entry.bindings) {
+        for (ExposeBinding<?> binding : entry.bindings) {
             ids.add(binding.channel().id());
         }
         return List.copyOf(ids);
@@ -623,7 +644,7 @@ public final class ExposeServerRuntime implements ExposeServer {
         byte[] locator,
         ServerLevel level,
         Vec3 anchor,
-        List<ExposeChannelBinding<?>> bindings,
+        List<ExposeBinding<?>> bindings,
         ExposeTable sources,
         Map<Namespace, ExposeCommon> sourceByChannel,
         boolean explicit,

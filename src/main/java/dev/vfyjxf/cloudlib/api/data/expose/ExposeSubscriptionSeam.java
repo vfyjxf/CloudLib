@@ -1,7 +1,7 @@
 package dev.vfyjxf.cloudlib.api.data.expose;
 
 import dev.vfyjxf.cloudlib.api.data.handle.ReadOnlyHandle;
-import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
@@ -26,5 +26,5 @@ public interface ExposeSubscriptionSeam<S> {
      * @param bindings exactly the served channels of the scope, and no others
      * @return the open subscription, released by {@link ExposeSubscription#close()}
      */
-    ExposeSubscription subscribe(S subject, List<ExposeChannelBinding<?>> bindings);
+    ExposeSubscription subscribe(S subject, List<ExposeBinding<?>> bindings);
 }
