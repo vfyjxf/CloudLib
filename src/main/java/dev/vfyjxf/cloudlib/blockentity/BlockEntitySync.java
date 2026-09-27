@@ -1,5 +1,7 @@
 package dev.vfyjxf.cloudlib.blockentity;
 
+import dev.vfyjxf.cloudlib.Constants;
+import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.handle.DiffHandle;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
 import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
@@ -13,20 +15,37 @@ import dev.vfyjxf.cloudlib.api.network.expose.ExposeManagement;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
 import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDelivery;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGate;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeGates;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHostSupplier;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.network.payload.BlockEntityReversedPacket;
+import dev.vfyjxf.cloudlib.network.subscription.ExposeLocatedHost;
 import io.netty.buffer.Unpooled;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -34,16 +53,31 @@ import java.util.function.Consumer;
  * Independent of {@link BlockEntitySerializer}; both may observe the same handles without
  * interfering (sync clears the dirty flag after a flush, serialization calls {@code handle.load}).
  * <p>
- * Flushing is automatic: any change to an exposed handle marks this delegate dirty in the
- * per-dimension {@link BlockEntitySyncBatcher}, which sends one merged packet per tick. The vanilla
- * {@code getUpdateTag}/{@code getUpdatePacket} path uses {@link #writeUpdateData}/{@link #readUpdateData}.
+ * The delegate is also the block entity's {@link ExposeHostSupplier}: every plain expose it registers
+ * becomes one channel of the host, named after that expose in this library's namespace, so a viewer
+ * that asks the block kind for this position is served what the server declares — gated to a loaded
+ * chunk within reach of the block, and sent only once the viewer has asked. A value is compared by
+ * identity against the one last sent and a handle stores the very instance written to it, so a
+ * handle reports a change exactly when one happened. The layer and difference exposes the delegate
+ * registers stay entries of the management the legacy primitives read; they are not host channels.
+ * <p>
+ * A change to an exposed handle still marks this delegate dirty in the per-dimension
+ * {@link BlockEntitySyncBatcher}; the batcher no longer sends, the subscription layer serves each
+ * viewer. The vanilla {@code getUpdateTag}/{@code getUpdatePacket} path uses
+ * {@link #writeUpdateData}/{@link #readUpdateData}.
  */
-public final class BlockEntitySync {
+public final class BlockEntitySync implements ExposeHostSupplier {
 
     private static final String syncKey = "CloudLibExpose";
+    private static final ExposeGate hostGate = ExposeGates.and(ExposeGates.loaded(), ExposeGates.within(64));
+    private static final ExposeDelivery hostDelivery = ExposeDeliveries.onRequest();
 
     private final BlockEntity owner;
     private final ExposeManagement management = new ExposeManagement();
+    private final List<ExposeChannelBinding<?>> bindings = new ArrayList<>();
+    private final Map<String, ExposeChannel<?>> channels = new LinkedHashMap<>();
+    private final ExposeHost host = new Host();
+    private @Nullable ExposeCatalog catalog;
 
     public BlockEntitySync(BlockEntity owner) {
         this.owner = owner;
@@ -53,10 +87,48 @@ public final class BlockEntitySync {
         return management;
     }
 
+    // region subscription host
+
+    @Override
+    public ExposeHost host() {
+        return host;
+    }
+
+    /**
+     * @param name the name an expose was registered under
+     * @return the channel that expose is served as, or null when nothing carries that name
+     */
+    public @Nullable ExposeChannel<?> channel(String name) {
+        return channels.get(name);
+    }
+
+    private <T> void serve(String name, ExposeChannel<T> channel, Handle<T> handle) {
+        channels.put(name, channel);
+        bindings.add(new ExposeChannelBinding<>(channel, handle::get, hostGate, hostDelivery));
+        catalog = null;
+    }
+
+    private static <T> UnaryFlowHandler<T> bridge(FlowEncoder<T> encoder, FlowDecoder<T> decoder) {
+        return new UnaryFlowHandler<>() {
+            @Override
+            public void encode(RegistryFriendlyByteBuf buffer, T value) {
+                encoder.encode(buffer, value);
+            }
+
+            @Override
+            public T decode(RegistryFriendlyByteBuf buffer) {
+                return decoder.decode(buffer);
+            }
+        };
+    }
+
+    // endregion
+
     // region factories
 
     public <T> Expose<T> expose(String name, Handle<T> handle, UnaryFlowHandler<T> codec) {
         Expose<T> expose = management.registerExpose(Expose.create(name, management.nextId(), handle, codec));
+        serve(name, ExposeChannel.of(Namespace.of(Constants.namespace, name), codec), handle);
         expose.whenReceive(handle::apply); // client: received values flow into the handle (no echo)
         handle.onChange(v -> markDirty()); // server: queue for the next batched flush
         return expose;
@@ -65,6 +137,7 @@ public final class BlockEntitySync {
     public <T> Expose<T> expose(String name, Handle<T> handle, FlowEncoder<T> encoder, FlowDecoder<T> decoder) {
         Expose<T> expose = management
                 .registerExpose(Expose.create(name, management.nextId(), handle, encoder, decoder));
+        serve(name, ExposeChannel.of(Namespace.of(Constants.namespace, name), bridge(encoder, decoder)), handle);
         expose.whenReceive(handle::apply);
         handle.onChange(v -> markDirty());
         return expose;
@@ -138,17 +211,12 @@ public final class BlockEntitySync {
         }
     }
 
-    BlockPos pos() {
-        return owner.getBlockPos();
-    }
-
     /**
-     * Serialize the difference stream if anything changed (clearing the dirty flag), else null.
+     * Records the values this delegate holds now, so a later flush reports only what changed since.
      * Called by {@link BlockEntitySyncBatcher#flush}.
      */
-    byte @Nullable [] collectDifference(HolderLookup.Provider registries) {
-        if (!management.anyToClient()) return null;
-        return writeBytes(management::writeDifferenceToClient, registries);
+    void consumeChanges() {
+        management.updateSnapshotState();
     }
 
     // endregion
@@ -193,5 +261,43 @@ public final class BlockEntitySync {
     private static RegistryAccess registryAccess(HolderLookup.Provider registries) {
         if (registries instanceof RegistryAccess access) return access;
         throw new IllegalStateException("BlockEntitySync requires a RegistryAccess provider, got: " + registries);
+    }
+
+    private final class Host implements ExposeLocatedHost {
+
+        @Override
+        public ExposeSubject<?> subject() {
+            return ExposeSubject.of(ExposeKinds.block(), owner.getBlockPos());
+        }
+
+        @Override
+        public ExposeCatalog catalog() {
+            @Nullable
+            ExposeCatalog cached = catalog;
+            if (cached != null) return cached;
+            ExposeCatalog.Builder builder = ExposeCatalog.builder();
+            for (ExposeChannelBinding<?> binding : bindings) builder.bind(binding);
+            ExposeCatalog built = builder.build();
+            catalog = built;
+            return built;
+        }
+
+        @Override
+        public boolean alive() {
+            return owner.getLevel() instanceof ServerLevel level
+                    && !owner.isRemoved()
+                    && level.isLoaded(owner.getBlockPos());
+        }
+
+        @Override
+        public ServerLevel level() {
+            if (owner.getLevel() instanceof ServerLevel level) return level;
+            throw new IllegalStateException("A block entity host is only served from a server level");
+        }
+
+        @Override
+        public Vec3 anchor() {
+            return Vec3.atCenterOf(owner.getBlockPos());
+        }
     }
 }

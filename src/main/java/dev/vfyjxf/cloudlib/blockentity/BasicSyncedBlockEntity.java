@@ -14,6 +14,8 @@ import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
 import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHostSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -34,14 +36,18 @@ import org.jspecify.annotations.Nullable;
  *     private final Handle<Integer> count = useSynced(Network.count);
  * }
  * }</pre>
- * Sync flushing is automatic (one batched packet per dimension per tick). Save/load/update hooks
- * are pre-wired. For BEs that cannot extend this, compose {@link BlockEntitySerializer} +
- * {@link BlockEntitySync} and implement the two capability interfaces.
+ * Sync is live: a changed handle marks the delegate in the per-dimension batcher, and the
+ * subscription layer serves each viewer the channels that viewer asked for. Save/load/update hooks
+ * are pre-wired. The base is also the block entity's {@link ExposeHostSupplier}, so the block kind
+ * resolves it as a subject without the subclass saying anything. For BEs that cannot extend this,
+ * compose {@link BlockEntitySerializer} + {@link BlockEntitySync} and implement the capability
+ * interfaces they stand for.
  */
 public abstract class BasicSyncedBlockEntity extends BasicBlockEntity
         implements
             SerializableBlockEntity,
-            SyncedBlockEntity {
+            SyncedBlockEntity,
+            ExposeHostSupplier {
 
     private final BlockEntitySerializer serializer = new BlockEntitySerializer();
     private final BlockEntitySync sync;
@@ -59,6 +65,11 @@ public abstract class BasicSyncedBlockEntity extends BasicBlockEntity
     @Override
     public final BlockEntitySync sync() {
         return sync;
+    }
+
+    @Override
+    public final ExposeHost host() {
+        return sync.host();
     }
 
     /** Materialize a handle from a {@link Schema}, implicitly wiring serialize + sync. */

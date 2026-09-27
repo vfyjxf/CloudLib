@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib;
 
+import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
 import dev.vfyjxf.cloudlib.api.plugin.AnnotationPluginLookup;
 import dev.vfyjxf.cloudlib.api.plugin.CloudLibPlugin;
 import dev.vfyjxf.cloudlib.api.plugin.PluginLoader;
@@ -83,6 +84,7 @@ public abstract sealed class CloudLib permits CloudLibClient, CloudLibServer {
         // force the builtin style vocabulary to initialize up front — a broken
         // constant should fail fast rather than on first css parse
         Styles.init();
+        ExposeKinds.init();
     }
 
     protected void loadComplete(FMLLoadCompleteEvent event) {}

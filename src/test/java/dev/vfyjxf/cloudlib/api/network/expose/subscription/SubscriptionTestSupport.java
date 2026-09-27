@@ -100,7 +100,16 @@ public final class SubscriptionTestSupport {
         });
     }
 
-    private static void onServerThread(MinecraftServer server, Runnable task) {
+    /**
+     * Runs a task on the server thread and waits for it. The server reads and writes its world only
+     * from that thread — a level lookup made anywhere else answers nothing — so a test that places a
+     * block or feeds the runtime a request runs it here. Never call this from a task that is already
+     * on the server thread: it waits for the thread it would be blocking.
+     *
+     * @param server the server whose thread to use
+     * @param task   the task to run there
+     */
+    public static void onServerThread(MinecraftServer server, Runnable task) {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         server.execute(() -> {
