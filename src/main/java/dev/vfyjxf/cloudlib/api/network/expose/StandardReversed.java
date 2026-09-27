@@ -82,4 +82,7 @@ sealed class StandardReversed<S, R> extends BasicExpose<Void> implements Reverse
     public void whenReceive(Consumer<Void> consumer) {
         // No-op, this is a reversed
     }
+
+    @Override
+    public void receive(Void value) {}
 }

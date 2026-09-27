@@ -1,13 +1,16 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import com.mojang.serialization.Codec;
+import dev.vfyjxf.cloudlib.api.data.CheckStrategy;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannel;
 import dev.vfyjxf.cloudlib.api.data.expose.ExposeChannelRegistry;
 import dev.vfyjxf.cloudlib.api.data.handle.Handle;
+import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeFrame;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeTable;
+import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeCatalog;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeChannelBinding;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeDeliveries;
@@ -18,6 +21,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKind;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.SubscriptionTestSupport;
+import dev.vfyjxf.cloudlib.api.ui.sync.menu.BasicMenu;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.blockentity.BasicSyncedBlockEntity;
 import dev.vfyjxf.cloudlib.blockentity.BlockEntitySync;
@@ -35,6 +39,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
@@ -47,13 +52,15 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The subjects the standard kinds are resolved against: a block entity that composes a
- * {@code BlockEntitySync}, an entity and a menu that each hand out a host of their own, and the
- * request and frame plumbing a viewer needs to ask for one.
+ * {@code BlockEntitySync}, an entity, a menu that hands out a host of its own, a {@code BasicMenu}
+ * that declares its channels the way the menus of this library do, and the request and frame plumbing
+ * a viewer needs to ask for one.
  */
 final class SubjectTestSupport {
 
@@ -111,6 +118,18 @@ final class SubjectTestSupport {
         SubscriptionTestSupport.onServerThread(server, () -> added[0] = level.addFreshEntity(entity));
         Checks.checkArgument(added[0], "the test server refused the entity");
         return entity.getId();
+    }
+
+    /**
+     * @param viewer      the viewer whose open menu is the subject
+     * @param client      the client runtime that menu subscribes through
+     * @param containerId the container id the server resolves the menu by
+     * @return a menu registered as that viewer's open one, with its channels declared
+     */
+    static SyncedMenu openMenu(ServerPlayer viewer, ExposeClientRuntime client, int containerId) {
+        SyncedMenu menu = new SyncedMenu(containerId, new Inventory(viewer), client);
+        viewer.containerMenu = menu;
+        return menu;
     }
 
     /**
@@ -340,6 +359,91 @@ final class SubjectTestSupport {
         @Override
         public boolean stillValid(Player player) {
             return true;
+        }
+    }
+
+    /**
+     * A menu of the library, declaring two downstream channels and one reversed one as a mod's own
+     * menu would: the first reads its provider through a {@code Snapshot}, the second is backed by a
+     * {@code Handle}, and the reversed one carries a value to the server.
+     */
+    static final class SyncedMenu extends BasicMenu<SyncedMenu.Source> {
+
+        private final Expose<Integer> count = expose(
+            "count",
+            Snapshot.mutableRefOf(CheckStrategy.primitive()),
+            source -> source.count,
+            (buffer, element) -> buffer.writeVarInt(element),
+            buffer -> buffer.readVarInt()
+        );
+        private final Handle<Integer> total = Handle.of(0);
+        private final Expose<Integer> totalExpose = expose(
+            "total",
+            total,
+            UnaryFlowHandler.codecOf(ByteBufCodecs.VAR_INT)
+        );
+        private final UnaryReversed<Integer> selected = unaryReversed(
+            "selected",
+            UnaryFlowHandler.codecOf(ByteBufCodecs.VAR_INT)
+        );
+        private final List<Integer> countReceived = new ArrayList<>();
+        private final List<Integer> totalReceived = new ArrayList<>();
+        private final List<Integer> selections = new ArrayList<>();
+        private final ExposeClientRuntime client;
+
+        SyncedMenu(int containerId, Inventory inventory, ExposeClientRuntime client) {
+            super(MenuType.CRAFTING, containerId, new Source(), inventory);
+            this.client = client;
+            count.whenReceive(countReceived::add);
+            totalExpose.whenReceive(totalReceived::add);
+            selected.whenReceiveFromClient(selections::add);
+        }
+
+        @Override
+        protected ExposeClientRuntime clientRuntime() {
+            return client;
+        }
+
+        void count(int value) {
+            provider.count = value;
+        }
+
+        void total(int value) {
+            total.set(value);
+        }
+
+        void select(int value) {
+            selected.sendToServer(value);
+        }
+
+        ExposeChannel<Integer> countChannel() {
+            return asIntChannel(Checks.checkNotNull(channel("count"), "the count channel"));
+        }
+
+        ExposeChannel<Integer> totalChannel() {
+            return asIntChannel(Checks.checkNotNull(channel("total"), "the total channel"));
+        }
+
+        List<Integer> countReceived() {
+            return List.copyOf(countReceived);
+        }
+
+        List<Integer> totalReceived() {
+            return List.copyOf(totalReceived);
+        }
+
+        List<Integer> selections() {
+            return List.copyOf(selections);
+        }
+
+        void writeReversed(RegistryFriendlyByteBuf buffer) {
+            exposeManagement.writeToServer(buffer);
+        }
+
+        /** The provider a menu of this test reads through, as a block entity or another holder would. */
+        static final class Source {
+
+            private int count;
         }
     }
 

@@ -5,6 +5,7 @@ import dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot;
 import dev.vfyjxf.cloudlib.api.network.FlowDecoder;
 import dev.vfyjxf.cloudlib.api.network.FlowEncoder;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Contract;
 import org.jspecify.annotations.Nullable;
 
@@ -146,6 +147,17 @@ public non-sealed interface Expose<T extends @Nullable Object> extends ExposeCom
      * @param consumer the consumer to be called when the value is received
      */
     void whenReceive(Consumer<T> consumer);
+
+    /**
+     * Hands a value to this expose's {@link #whenReceive} listeners, exactly as reading a frame entry
+     * does. A host a viewer subscribed to is served through the subscription layer, whose frames name
+     * its channels by the indexes that viewer was granted rather than by the host's own ids, so the
+     * host hands each decoded value in here instead of reading the stream into its own table.
+     *
+     * @param value the value to hand to this expose's listeners
+     */
+    @ApiStatus.Internal
+    void receive(T value);
 
     // endregion
 }

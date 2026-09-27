@@ -69,13 +69,16 @@ public abstract class BasicMenuScreen<T extends BasicMenu<?>> extends AbstractCo
 
     /**
      * Called by {@link AbstractContainerScreen#tick()} (which is final).
-     * Ticks the scene first so widget logic runs before menu bookkeeping.
+     * Ticks the scene first so widget logic runs before menu bookkeeping, then asks the server for the
+     * menu's channels; the values only arrive once that ask has been answered with an offer, so a
+     * screen renders nothing the menu did not ask for.
      */
     @Override
     protected void containerTick() {
         if (mainGroup.lifecycle().mounted()) {
             scene.tick();
         }
+        menu.requestFromServer();
         menu.sendReveredDataToServer();
     }
 

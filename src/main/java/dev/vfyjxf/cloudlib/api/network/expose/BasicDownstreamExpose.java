@@ -33,6 +33,11 @@ abstract sealed class BasicDownstreamExpose<T> extends BasicExpose<T> implements
     }
 
     @Override
+    public void receive(T value) {
+        receiveEvent.invoke(listener -> listener.accept(value));
+    }
+
+    @Override
     public void writeToClient(RegistryFriendlyByteBuf byteBuf) {
         T value = current();
         if (value == null) {
@@ -43,7 +48,6 @@ abstract sealed class BasicDownstreamExpose<T> extends BasicExpose<T> implements
 
     @Override
     public void readFromServer(RegistryFriendlyByteBuf byteBuf) {
-        T received = decoder.decode(byteBuf);
-        receiveEvent.invoke(c -> c.accept(received));
+        receive(decoder.decode(byteBuf));
     }
 }
