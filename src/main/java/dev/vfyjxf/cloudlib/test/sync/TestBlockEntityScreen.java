@@ -58,13 +58,6 @@ public class TestBlockEntityScreen extends BasicMenuScreen<TestBlockEntity.Menu>
         menu.registerEntry.whenReceive(stack -> entry.setItems(List.of(stack)));
         // endregion
 
-        // region transform inventory (9 slots, live layer expose)
-        panel.addChild(TextWidget.of("transform").setColor(0xFF7C93A3));
-        var transform = new ItemStripWidget();
-        panel.addChild(transform);
-        menu.layerExpose.whenReceive(transform::setItems);
-        // endregion
-
         // region selected — client → server reversed channel
         panel.addChild(TextWidget.of("select → server").setColor(0xFF7C93A3));
         WidgetGroup<Widget> chips = Widgets.row(JustifyContent.FLEX_START, AlignItems.FLEX_START);

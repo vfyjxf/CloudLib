@@ -4,7 +4,6 @@ import dev.vfyjxf.cloudlib.api.data.CheckStrategy;
 import dev.vfyjxf.cloudlib.api.data.snapshot.DiffObservable;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
-import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
 import dev.vfyjxf.cloudlib.api.ui.sync.menu.BasicMenu;
 import dev.vfyjxf.cloudlib.api.ui.sync.menu.MenuInfo;
@@ -24,10 +23,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemStackHandler;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
@@ -35,7 +32,6 @@ import java.util.stream.Collectors;
 
 import static dev.vfyjxf.cloudlib.api.data.CheckStrategy.primitive;
 import static dev.vfyjxf.cloudlib.api.data.CheckStrategy.sameItemStack;
-import static dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot.immutableRefOf;
 import static dev.vfyjxf.cloudlib.api.data.snapshot.Snapshot.mutableRefOf;
 
 public class TestBlockEntity extends BlockEntity {
@@ -108,30 +104,6 @@ public class TestBlockEntity extends BlockEntity {
             provider.selected = stack;
             System.out.println("Selected: " + stack);
         });
-
-        public final LayerExpose<List<ItemStack>> layerExpose = layerExpose(
-            "transform",
-            immutableRefOf(provider.transform),
-            o -> o.transform,
-            (byteBuf, element) -> {
-                IItemHandler inner = (IItemHandler) element.changedSlots;
-                int size = inner.getSlots();
-                byteBuf.writeInt(size);
-                for (int i = 0; i < size; i++) {
-                    ItemStack stack = inner.getStackInSlot(i);
-                    ItemStack.OPTIONAL_STREAM_CODEC.encode(byteBuf, stack);
-                }
-            },
-            (byteBuf) -> {
-                int size = byteBuf.readInt();
-                List<ItemStack> stacks = new ArrayList<>();
-                for (int i = 0; i < size; i++) {
-                    ItemStack stack = ItemStack.OPTIONAL_STREAM_CODEC.decode(byteBuf);
-                    stacks.add(stack);
-                }
-                return stacks;
-            }
-        );
 
         // endregion
 

@@ -13,7 +13,6 @@ import dev.vfyjxf.cloudlib.api.network.FlowHandler;
 import dev.vfyjxf.cloudlib.api.network.UnaryFlowHandler;
 import dev.vfyjxf.cloudlib.api.network.expose.Expose;
 import dev.vfyjxf.cloudlib.api.network.expose.ExposeManagement;
-import dev.vfyjxf.cloudlib.api.network.expose.LayerExpose;
 import dev.vfyjxf.cloudlib.api.network.expose.ReversedOnly;
 import dev.vfyjxf.cloudlib.api.network.expose.UnaryReversed;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeBinding;
@@ -72,14 +71,13 @@ import java.util.function.Function;
  * {@code BasicMenuScreen#containerTick}; the client-to-server direction is untouched and still travels
  * through {@code MenuDataReversedPacket}.
  * <p>
- * The layer exposes a menu registers are not host channels, since a channel carries one value with one
- * codec and a layer expose carries two shapes: they stay entries of {@link #exposeManagement} that
- * nothing of this library sends any more.
+ * A menu serves plain channels only: a value whose two ends hold different shapes is carried as one
+ * plain channel of the derived form — the server works the client's shape out before handing it over
+ * — or served for the block kind through {@code ExposeProviders} instead.
  *
  * @param <P> the data provider type
  * @see MenuInfo
  * @see Expose
- * @see LayerExpose
  * @see ReversedOnly
  */
 public abstract class BasicMenu<P> extends AbstractContainerMenu
@@ -272,40 +270,6 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
     }
 
     // endregion
-
-    protected <T, E> LayerExpose<E> layerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowEncoder<T> encoder,
-        FlowDecoder<E> decoder
-    ) {
-        return exposeManagement.registerExpose(
-            LayerExpose.create(
-                name,
-                exposeManagement.nextId(),
-                snapshot,
-                () -> valueSupplier.apply(provider),
-                encoder,
-                decoder
-            )
-        );
-    }
-
-    protected <T, E> LayerExpose<E> layerExpose(
-        String name,
-        Snapshot<T> snapshot,
-        Function<P, T> valueSupplier,
-        FlowHandler<T, E> codec
-    ) {
-        return exposeManagement.registerExpose(
-            LayerExpose.create(name, exposeManagement.nextId(), snapshot, () -> valueSupplier.apply(provider), codec)
-        );
-    }
-
-    protected <T, E> LayerExpose<E> layerExpose(String name, Handle<T> handle, FlowHandler<T, E> codec) {
-        return exposeManagement.registerExpose(LayerExpose.create(name, exposeManagement.nextId(), handle, codec));
-    }
 
     // region reversed expose
 
