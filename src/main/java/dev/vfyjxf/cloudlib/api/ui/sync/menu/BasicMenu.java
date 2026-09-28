@@ -360,11 +360,6 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
     }
 
     @ApiStatus.Internal
-    public void receiveFromServer(RegistryFriendlyByteBuf byteBuf) {
-        exposeManagement.receiveFromServer(byteBuf);
-    }
-
-    @ApiStatus.Internal
     public void receiveFromClient(RegistryFriendlyByteBuf byteBuf) {
         exposeManagement.receiveFromClient(byteBuf);
     }

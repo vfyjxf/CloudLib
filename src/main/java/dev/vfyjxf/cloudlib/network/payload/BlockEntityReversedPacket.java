@@ -15,8 +15,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
  * Carries queued {@code ReversedOnly} values (in-world UI actions) from a client
- * to the server-side block entity. The counterpart of
- * {@link BlockEntitySyncPacket} for the client → server direction.
+ * to the server-side block entity — the client → server direction of a synced
+ * block entity's channels.
  */
 public record BlockEntityReversedPacket(BlockPos pos, byte[] syncData) implements ServerboundPayload {
 

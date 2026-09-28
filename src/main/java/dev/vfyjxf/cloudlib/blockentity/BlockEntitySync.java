@@ -206,14 +206,6 @@ public final class BlockEntitySync implements ExposeHostSupplier {
 
     // endregion
 
-    // region client receive
-
-    public void receiveFromServer(RegistryFriendlyByteBuf buf) {
-        management.receiveFromServer(buf);
-    }
-
-    // endregion
-
     // region vanilla bootstrap (chunk load)
 
     public void writeUpdateData(CompoundTag data, HolderLookup.Provider registries) {

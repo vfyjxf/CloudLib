@@ -6,7 +6,6 @@ import dev.vfyjxf.cloudlib.api.network.payload.ClientboundPayload;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerPayloadInfo;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
 import dev.vfyjxf.cloudlib.network.payload.BlockEntityReversedPacket;
-import dev.vfyjxf.cloudlib.network.payload.BlockEntitySyncPacket;
 import dev.vfyjxf.cloudlib.network.payload.ContainerContentsPayload;
 import dev.vfyjxf.cloudlib.network.payload.ContainerQueryPayload;
 import dev.vfyjxf.cloudlib.network.payload.EntityContainerContentsPayload;
@@ -17,7 +16,6 @@ import dev.vfyjxf.cloudlib.network.payload.ExposeRequestPayload;
 import dev.vfyjxf.cloudlib.network.payload.ExposeRevokePayload;
 import dev.vfyjxf.cloudlib.network.payload.ExposeValuesPayload;
 import dev.vfyjxf.cloudlib.network.payload.MenuDataReversedPacket;
-import dev.vfyjxf.cloudlib.network.payload.MenuSyncDownstreamPacket;
 import dev.vfyjxf.cloudlib.util.Locations;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -34,9 +32,7 @@ public class CloudlibPayloads {
         // TODO:provide a meaningful version.
         PayloadRegistrar registrar = event.registrar(Constants.modId);
         // region play 2 client
-        MenuSyncDownstreamPacket.info.registerPlay(registrar);
         MenuDataReversedPacket.info.registerPlay(registrar);
-        BlockEntitySyncPacket.info.registerPlay(registrar);
         ContainerContentsPayload.info.registerPlay(registrar);
         EntityContainerContentsPayload.info.registerPlay(registrar);
         ExposeOfferPayload.info.registerPlay(registrar);
