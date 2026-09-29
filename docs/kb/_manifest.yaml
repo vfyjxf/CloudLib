@@ -1,0 +1,66 @@
+# api 包 -> KB 文件归属（kb_check.py 覆盖检查依据；值可多个，逗号分隔）
+dev.vfyjxf.cloudlib.api: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.annotation: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.block: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.css: 04-styles-themes.md
+dev.vfyjxf.cloudlib.api.data: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.data.expose: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.data.handle: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.data.serialize: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.data.snapshot: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.event: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.event.context: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.item: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.lifecycle: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.math: 10-units-math.md
+dev.vfyjxf.cloudlib.api.network: 07-network-payloads.md
+dev.vfyjxf.cloudlib.api.network.expose: 07-network-payloads.md, 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.network.expose.subscription: 07-network-payloads.md, 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.network.payload: 07-network-payloads.md
+dev.vfyjxf.cloudlib.api.network.sync: 07-network-payloads.md, 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.performer: 08-data-sync-events.md
+dev.vfyjxf.cloudlib.api.plugin: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.register: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.register.ui: 09-plugins-registers.md
+dev.vfyjxf.cloudlib.api.text: 05-text-lang.md
+dev.vfyjxf.cloudlib.api.text.layout: 05-text-lang.md
+dev.vfyjxf.cloudlib.api.text.render: 05-text-lang.md
+dev.vfyjxf.cloudlib.api.ui: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.ui.base: 01-widget-tree.md, 02-screens-menus.md
+dev.vfyjxf.cloudlib.api.ui.base.host: 01-widget-tree.md, 02-screens-menus.md
+dev.vfyjxf.cloudlib.api.ui.border: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.canvas: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.debug: 11-canvas-misc.md, 15-lifecycle-debug.md
+dev.vfyjxf.cloudlib.api.ui.drag: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.ui.effect: 04-styles-themes.md
+dev.vfyjxf.cloudlib.api.ui.event: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.ui.floating: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.ui.inworld: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.algorithm: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.inworld.anim: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.coordinator: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.inworld.group: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.inworld.layout: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.inworld.render: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.space: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.stability: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.inworld.trace: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.trace.cursor: 06-inworld-render.md
+dev.vfyjxf.cloudlib.api.ui.inworld.zone: 03-layout.md
+dev.vfyjxf.cloudlib.api.ui.layout: 14-flex-layout.md
+dev.vfyjxf.cloudlib.api.ui.overlay: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.scroll: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.style: 04-styles-themes.md
+dev.vfyjxf.cloudlib.api.ui.style.key: 04-styles-themes.md
+dev.vfyjxf.cloudlib.api.ui.sync: 02-screens-menus.md
+dev.vfyjxf.cloudlib.api.ui.sync.menu: 02-screens-menus.md
+dev.vfyjxf.cloudlib.api.ui.texture: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.tooltip: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.util: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.widget: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.ui.window: 01-widget-tree.md
+dev.vfyjxf.cloudlib.api.unit: 10-units-math.md
+dev.vfyjxf.cloudlib.api.unit.exception: 10-units-math.md
+dev.vfyjxf.cloudlib.api.unit.text: 10-units-math.md
+dev.vfyjxf.cloudlib.api.unit.units: 10-units-math.md
+dev.vfyjxf.cloudlib.api.util: 11-canvas-misc.md
