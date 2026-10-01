@@ -40,6 +40,13 @@ gradlePlugin {
             description = 'Shared Spotless rules for CloudLib-family projects: the Eclipse JDT formatter (bundled profile, one parameter per line when a list wraps), import order, unused-import removal and the lowerCamelCase constant naming lint.'
             tags.set(['style', 'spotless', 'formatting'])
         }
+        cloudPmd {
+            id = 'dev.vfyjxf.cloudlib.pmd'
+            implementationClass = 'dev.vfyjxf.cloudlib.gradle.pmd.CloudPmdPlugin'
+            displayName = 'CloudLib PMD'
+            description = 'The CloudLib PMD 7 gate: PMD pinned to 7.28.0, the shared ruleset unpacked from the cloudpmd artifact (custom rules included) instead of PMD defaults, main sources only and generated sources excluded.'
+            tags.set(['pmd', 'static-analysis', 'quality'])
+        }
     }
 }
 
