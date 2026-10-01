@@ -94,7 +94,7 @@ public final class PluginLoader {
         String pluginCategory,
         PluginLookup<T> lookup
     ) throws CyclePresentException, IllegalStateException {
-        PluginLoader.LoadingResult<T> loadingResult = PluginLoader.load(lookup);
+        LoadingResult<T> loadingResult = load(lookup);
         if (loadingResult.failures().notEmpty()) {
             var failureByType = loadingResult.failures().groupBy(PluginLoader.LoadingFailure::type);
             var warnings = failureByType.get(PluginLoader.FailureType.warning);

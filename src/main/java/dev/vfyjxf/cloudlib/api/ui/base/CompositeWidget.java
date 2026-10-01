@@ -34,6 +34,7 @@ public class CompositeWidget<T extends Widget> extends Widget {
 
     // region composite extra
 
+    @Override
     @MustBeInvokedByOverriders
     public void tick() {
         super.tick();

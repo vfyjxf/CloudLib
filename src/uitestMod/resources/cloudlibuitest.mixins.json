@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "package": "dev.vfyjxf.cloudlib.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "minVersion": "0.8",
+  "mixins": [
+  ],
+  "client": [
+    "uitest.ChatComponentAccessor",
+    "uitest.ClientPacketListenerMixin",
+    "uitest.InputConstantsMixin",
+    "uitest.KeyboardHandlerAccessor",
+    "uitest.KeyboardHandlerMixin",
+    "uitest.MinecraftMixin",
+    "uitest.MouseHandlerAccessor",
+    "uitest.MouseHandlerMixin",
+    "uitest.ScreenModifierMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

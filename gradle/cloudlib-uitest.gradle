@@ -1,0 +1,282 @@
+// The in-client UI test harness, wired the way LDLib2's proven uitest gradle file is wired.
+//
+// Applied from build.gradle with:
+//     apply from: rootProject.file('gradle/cloudlib-uitest.gradle')
+// and every part of it is gated on -PclTest, so an ordinary runClient, build or test is unaffected.
+//
+// The harness is a mod of its own — cloudlibuitest. Its engine, capture, input, mp and mixin
+// sources live in the uitestMod source set, its scenarios in the uitest source set, and the
+// dedicated clientTests run is the only run that loads them: the plain client run, every other dev
+// run and the shipped cloudlib jar carry none of this. The harness mod's scenario sources are
+// declared in build.gradle's mods block, which is what puts them on the run's -Dfml.modFolders.
+//
+// The properties travel to the client as system properties, not program arguments, because
+// Minecraft's own argument parser rejects arguments it does not know.
+//
+// TODO(Phase V): -PclTestHeadless only sets the system property. FML's early loading window calls
+//  glfwGetPrimaryMonitor and treats a null monitor as fatal behind a modal dialog, so a genuinely
+//  display-less run still needs the config/fml.toml earlyWindowControl=false dance (seed the file,
+//  restore it in a finalizer). Until that lands, use -PclTestHeadless only on a machine whose
+//  window can still be created.
+
+// The output directory is captured as a local: inside a run or task closure the script's own
+// properties are not the closure's delegate, so a script-level name would not resolve there.
+def clUiTestOutDir = layout.buildDirectory.dir('cloudlib-uitest')
+def clUiTestOut = clUiTestOutDir.get().asFile.absolutePath
+def clUiTestSelection = project.findProperty('clTest')?.toString()
+def clUiTestExclude = project.findProperty('clTestExclude')?.toString() ?: ''
+def clUiTestGuiScale = project.findProperty('clTestGuiScale')?.toString()
+def clUiTestWindow = project.findProperty('clTestWindow')?.toString()
+def clUiTestInputMode = project.findProperty('clTestInputMode')?.toString()
+def clUiTestWatchdogSec = project.findProperty('clTestWatchdogSec')?.toString()
+def clUiTestKeepOpen = project.hasProperty('clTestKeepOpen')
+def clUiTestUpdateGolden = project.hasProperty('clTestUpdateGolden')
+def clUiTestHeadless = project.hasProperty('clTestHeadless')
+def clUiTestModVersion = project.mod_version.toString()
+
+// The real input driver warps the OS cursor, which needs a visible, focused window. Rejected at
+// configuration time rather than quietly downgraded to the synthetic driver.
+if (clUiTestHeadless && clUiTestInputMode != null && clUiTestInputMode.equalsIgnoreCase('REAL')) {
+    throw new GradleException(
+        '-PclTestHeadless cannot be combined with -PclTestInputMode=REAL: the real input driver '
+            + 'moves the OS cursor and needs a visible, focused window'
+    )
+}
+
+// The window size is given as WxH; anything else is ignored rather than guessed at.
+def clUiTestWindowWidth = null
+def clUiTestWindowHeight = null
+if (clUiTestWindow != null) {
+    def parts = clUiTestWindow.toLowerCase().split('x')
+    if (parts.length == 2) {
+        clUiTestWindowWidth = parts[0].trim()
+        clUiTestWindowHeight = parts[1].trim()
+    }
+}
+
+// The source sets the cloudlibuitest mod is built from.
+//
+// uitestMod is the harness engine — the frame pump, the input/capture seams, the multi-process
+// orchestrator and the multi-process scenario API (a dedicated server and N clients running one
+// segment list in lockstep), the mixins and the cloudlibuitest.mixins.json the run applies —
+// compiled against cloudlib and Minecraft; uitest holds the scenarios, which ScenarioRegistry finds
+// by scanning the loaded mods' annotations. Both are compiled by the build like the samples source
+// set; the jar task packages sourceSets.main only, so nothing here can reach the shipped artifact.
+//
+// uitestModEntry is the mod's own definition: the @Mod entry point and its command, plus the
+// generated META-INF/neoforge.mods.toml. It is a source set of its own for two FML rules. A mod's
+// folders are merged into one virtual filesystem in which a second META-INF/neoforge.mods.toml
+// shadows the first, and a mod file may not contain a @Mod class whose id the file's own mods.toml
+// does not declare — and the unit-test mod pairs the engine with main, whose mods.toml declares
+// cloudlib alone. Keeping the entry point and the toml out of the engine is what leaves that mod
+// with exactly one mods.toml and no dangling entry point; the engine's own cloudlibuitest.mixins.json
+// is inert there because nothing references it. The entry source set depends on the engine; the
+// engine cannot depend on it, which is why the mod id lives in UiTestConstants.
+sourceSets {
+    uitestMod {
+        java {
+            srcDir 'src/uitestMod/java'
+        }
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    uitestModEntry {
+        java {
+            srcDir 'src/uitestModEntry/java'
+        }
+        compileClasspath += sourceSets.uitestMod.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    uitest {
+        java {
+            srcDir 'src/uitest/java'
+        }
+        compileClasspath += sourceSets.uitestMod.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+// The harness mod's own mods.toml, expanded the way the main mod's is: the template keeps its
+// version, its Minecraft/NeoForge ranges and the CloudLib dependency in step with gradle.properties.
+// The [[mixins]] entry there is what makes FML apply cloudlibuitest.mixins.json — and only when the
+// cloudlibuitest mod is loaded.
+def clUiTestModMetadata = tasks.register('generateUiTestModMetadata', ProcessResources) {
+    def replaceProperties = [
+            minecraft_version_range: project.minecraft_version_range,
+            neo_version_range      : project.neo_version_range,
+            loader_version_range   : project.loader_version_range,
+            mod_id                 : project.mod_id,
+            mod_version            : clUiTestModVersion
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/uitestMod/templates'
+    into 'build/generated/sources/uitestModEntryMetadata'
+}
+sourceSets.uitestModEntry.resources.srcDir clUiTestModMetadata
+
+// The harness's one run, and the only one that loads cloudlibuitest. Its own game directory keeps a
+// harness boot from ever sharing a latest.log or a world with an ordinary client, and the -PclTest*
+// wiring lives here rather than on the plain client run, which is harness-free by construction.
+// A run created from a separate script cannot borrow a type from its name, so the type is explicit.
+neoForge.runs {
+    clientTests {
+        client()
+        gameDirectory = project.file('runs/client-tests')
+        if (clUiTestSelection != null) {
+            systemProperty 'cloudlib.uitest.run', clUiTestSelection
+            systemProperty 'cloudlib.uitest.out', clUiTestOut
+            systemProperty 'cloudlib.uitest.exclude', clUiTestExclude
+            if (clUiTestGuiScale != null) systemProperty 'cloudlib.uitest.guiScale', clUiTestGuiScale
+            if (clUiTestWindowWidth != null) systemProperty 'cloudlib.uitest.windowWidth', clUiTestWindowWidth
+            if (clUiTestWindowHeight != null) systemProperty 'cloudlib.uitest.windowHeight', clUiTestWindowHeight
+            if (clUiTestInputMode != null) systemProperty 'cloudlib.uitest.inputMode', clUiTestInputMode
+            if (clUiTestWatchdogSec != null) systemProperty 'cloudlib.uitest.watchdogSec', clUiTestWatchdogSec
+            if (clUiTestKeepOpen) systemProperty 'cloudlib.uitest.keepOpen', 'true'
+            if (clUiTestUpdateGolden) systemProperty 'cloudlib.uitest.updateGolden', 'true'
+        }
+        if (clUiTestHeadless) systemProperty 'cloudlib.uitest.headless', 'true'
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('compileUitestModJava')
+    dependsOn tasks.named('compileUitestModEntryJava')
+    dependsOn tasks.named('compileUitestJava')
+}
+
+// Deletes the previous run so the verification task can never read an older verdict. A real task
+// dependency, not a doFirst: Gradle snapshots a task's inputs before running its actions, so a
+// doFirst is never reached when the runtime classpath fails to resolve - exactly the case the
+// delete exists for.
+def clUiTestCleanReport = tasks.register('cloudlibCleanUiTestReport', Delete) {
+    group = 'verification'
+    description = 'Deletes the previous cloudlib UI test run output.'
+    delete clUiTestOutDir
+}
+
+def clUiTestVerify = tasks.register('verifyUiTest') {
+    group = 'verification'
+    description = 'Reads the UI test report and fails the build unless every scenario passed.'
+    onlyIf { clUiTestSelection != null }
+    doLast {
+        def report = new File(clUiTestOut, 'report.json')
+        if (!report.isFile()) {
+            throw new GradleException(
+                "no UI test report at ${report} - the client crashed, never reached the runner, "
+                    + 'or -PclTest matched no scenarios'
+            )
+        }
+        def run = new groovy.json.JsonSlurper().parse(report)
+        def totals = run.totals
+        logger.lifecycle(
+            "cloudlib-uitest ${run.status}: ${totals.passed}/${totals.scenarios} scenarios passed, "
+                + "${totals.checks - totals.checksFailed}/${totals.checks} checks passed, "
+                + "${totals.captures} captures, ${run.durationMs} ms"
+        )
+        def failures = []
+        run.scenarios.each { scenario ->
+            if (scenario.status != 'PASS') {
+                failures.add("scenario ${scenario.name}: ${scenario.status}"
+                    + (scenario.message == null ? '' : " (${scenario.message})"))
+            }
+            scenario.steps.each { step ->
+                if (step.status != 'PASS') {
+                    logger.error("  step ${step.index} ${step.name}: ${step.status}"
+                        + (step.waitingFor == null ? '' : " waitingFor=${step.waitingFor}"))
+                    step.checks.each { check ->
+                        if (!check.passed) {
+                            logger.error("    check ${check.label} FAILED"
+                                + (check.detail == null ? '' : " (${check.detail})"))
+                        }
+                    }
+                    step.captures.each { capture ->
+                        logger.error("    capture ${capture.path}"
+                            + (capture.suspect ? ' SUSPECT flat colour' : ''))
+                    }
+                    if (step.error != null) {
+                        logger.error("    error ${step.error.type}: ${step.error.message}")
+                    }
+                }
+            }
+        }
+        if (!failures.isEmpty()) {
+            throw new GradleException('UI test failed:\n  ' + failures.join('\n  '))
+        }
+    }
+}
+
+// The run tasks are created after this script is evaluated, so the hook is a configureEach rather
+// than a direct reference. A missing report is itself a failure, which is what makes a client that
+// crashed before the runner started show up as a red build.
+tasks.configureEach { task ->
+    if (task.name != 'runClientTests' || clUiTestSelection == null) return
+    task.dependsOn clUiTestCleanReport
+    task.finalizedBy clUiTestVerify
+}
+
+// The harness mod as a consumable artifact. Nothing here publishes on its own: only the publishing
+// task is registered, so a downstream dev build (Nimbus) can publish it to mavenLocal and then
+// consume dev.vfyjxf.cloudlib:cloudlib-uitest:<version> as the harness mod.
+def clUiTestModJar = tasks.register('uitestModJar', Jar) {
+    group = 'build'
+    description = 'Packages the dev-only cloudlibuitest mod: its entry point, engine, mixins and scenarios.'
+    archiveBaseName = 'cloudlib-uitest'
+    archiveClassifier = ''
+    archiveVersion = clUiTestModVersion
+    from sourceSets.uitestMod.output
+    from sourceSets.uitestModEntry.output
+    from sourceSets.uitest.output
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+project.publishing {
+    publications {
+        cloudlibUiTest(MavenPublication) {
+            groupId = project.maven_group
+            artifactId = 'cloudlib-uitest'
+            version = clUiTestModVersion
+            artifact clUiTestModJar
+        }
+    }
+}
+
+// The isolation gate: the shipped cloudlib jar must not carry a single harness class, mixin or mixin
+// entry. It reads the jar itself rather than trusting the source-set wiring, so a directory creeping
+// back into sourceSets.main fails the build instead of shipping.
+def clHarnessIsolationJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def clVerifyHarnessIsolation = tasks.register('verifyHarnessIsolation') {
+    group = 'verification'
+    description = 'Fails when the cloudlib jar carries UI-test harness classes, mixins or mixin entries.'
+    dependsOn tasks.named('jar')
+    def jarArchive = clHarnessIsolationJar
+    inputs.file(jarArchive)
+    doLast {
+        def offenders = []
+        def mixinConfigChecked = false
+        new java.util.zip.ZipFile(jarArchive.get().asFile).withCloseable { zip ->
+            zip.entries().each { entry ->
+                def name = entry.name
+                if (name.startsWith('dev/vfyjxf/cloudlib/uitest/')
+                        || name.startsWith('dev/vfyjxf/cloudlib/mixin/uitest/')) {
+                    offenders.add(name)
+                }
+                if (name == 'cloudlib.mixins.json') {
+                    mixinConfigChecked = true
+                    if (zip.getInputStream(entry).getText('UTF-8').contains('uitest')) {
+                        offenders.add('cloudlib.mixins.json names a uitest mixin')
+                    }
+                }
+            }
+        }
+        if (!mixinConfigChecked) {
+            offenders.add('cloudlib.mixins.json is missing from the jar')
+        }
+        if (!offenders.isEmpty()) {
+            throw new GradleException(
+                'the dev-only UI-test harness leaked into the cloudlib jar:\n  ' + offenders.join('\n  ')
+            )
+        }
+        logger.lifecycle('verifyHarnessIsolation: the cloudlib jar carries no UI-test classes or mixins')
+    }
+}
+tasks.named('check') {
+    dependsOn clVerifyHarnessIsolation
+}

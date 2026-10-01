@@ -14,5 +14,6 @@ public interface FlowDecoder<T> extends StreamDecoder<RegistryFriendlyByteBuf, T
         return decoder::decode;
     }
 
+    @Override
     T decode(RegistryFriendlyByteBuf byteBuf);
 }

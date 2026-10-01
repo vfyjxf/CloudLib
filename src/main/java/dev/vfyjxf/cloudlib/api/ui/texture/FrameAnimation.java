@@ -109,8 +109,8 @@ public class FrameAnimation implements Playable<VisualTexture> {
 
     @Override
     public VisualTexture value(float partialTick) {
-        // 帧动画是离散的，直接返回当前帧
-        // partialTick 主要影响 frameProgress()，供外部使用
+        // Frame animation is discrete; return the current frame directly.
+        // partialTick mainly affects frameProgress() and is meant for external use.
         return value();
     }
 
@@ -122,7 +122,7 @@ public class FrameAnimation implements Playable<VisualTexture> {
     }
 
     /**
-     * 获取带帧间插值的进度。
+     * Gets the progress with inter-frame interpolation.
      */
     public float progress(float partialTick) {
         if (frames.isEmpty()) return 0;

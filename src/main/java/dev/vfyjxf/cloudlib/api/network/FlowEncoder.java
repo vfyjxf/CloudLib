@@ -14,5 +14,6 @@ public interface FlowEncoder<T> extends StreamEncoder<RegistryFriendlyByteBuf, T
         return encoder::encode;
     }
 
+    @Override
     void encode(RegistryFriendlyByteBuf byteBuf, T element);
 }

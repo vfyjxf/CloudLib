@@ -1,0 +1,25 @@
+# package -> KB file ownership (the basis for kb_check.py's coverage rule; a package may map to several files, comma-separated)
+# Packages are collected from four harness roots: CloudLib's src/uitestMod/java, src/uitestModEntry/java and
+# src/uitest/java, plus the consumer's ../NimbusProjection/src/dev/java.
+# Assignment notes for packages that do not fall out of a topic's headline scope (nearest-topic fallback):
+#   dev.vfyjxf.cloudlib.uitest.api        — the DSL subset is 02; PlayerInput/CameraFrame go to 04, the
+#                                           Capture*/GoldenImages/Timeline seam to 05
+#   dev.vfyjxf.cloudlib.uitest.input      — 03 keeps keys/cursor/drivers, 04 takes the embodiment classes
+#   dev.vfyjxf.cloudlib.mixin.uitest      — screen/input mixins split across 03 and 04 the same way
+#   dev.vfyjxf.cloudlib.uitest.scenarios  — the harness's own scenarios are DSL usage -> 02, MP ones -> 06
+#   dev.vfyjxf.cloudlib.uitest.support    — UiTestOverlayPlugin is a load-time plugin seam -> 07
+#   dev.vfyjxf.nimbus.dev / .nimbus.demo  — Nimbus consumer-side dev code has no harness topic of its own -> 07
+dev.vfyjxf.cloudlib.mixin.uitest: 03-ui-input.md, 04-embodiment.md
+dev.vfyjxf.cloudlib.uitest: 07-integration.md
+dev.vfyjxf.cloudlib.uitest.api: 02-scenario-dsl.md, 04-embodiment.md, 05-capture-export.md
+dev.vfyjxf.cloudlib.uitest.capture: 05-capture-export.md
+dev.vfyjxf.cloudlib.uitest.engine: 01-engine-sessions.md
+dev.vfyjxf.cloudlib.uitest.engine.report: 01-engine-sessions.md
+dev.vfyjxf.cloudlib.uitest.gametest: 06-mp-harness.md
+dev.vfyjxf.cloudlib.uitest.input: 03-ui-input.md, 04-embodiment.md
+dev.vfyjxf.cloudlib.uitest.mp: 06-mp-harness.md
+dev.vfyjxf.cloudlib.uitest.scenarios: 02-scenario-dsl.md, 06-mp-harness.md
+dev.vfyjxf.cloudlib.uitest.support: 07-integration.md
+dev.vfyjxf.nimbus.demo: 07-integration.md
+dev.vfyjxf.nimbus.dev: 07-integration.md
+dev.vfyjxf.nimbus.dev.uitest: 07-integration.md

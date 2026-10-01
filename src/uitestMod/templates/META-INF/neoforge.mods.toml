@@ -1,0 +1,41 @@
+modLoader = "javafml"
+loaderVersion = "${loader_version_range}"
+license = "MIT License"
+
+# The harness mixins belong to this mod alone, so they are applied only when this mod is loaded.
+# No run except the harness runs (clientTests, mpServer, mpClientA, mpClientB, gameTestServer) loads
+# this mod, and the cloudlib jar never carries any of it.
+[[mixins]]
+config = "cloudlibuitest.mixins.json"
+
+[[mods]]
+modId = "cloudlibuitest"
+version = "${mod_version}"
+displayName = "CloudLib UI Test Harness"
+description = '''
+    Dev-only UI test harness for CloudLib: the scenario engine, the synthetic input and capture
+    seams, and the multi-process (dedicated server + N clients) runner. Never shipped.
+'''
+authors = "vfyjxf_"
+
+[[dependencies."cloudlibuitest"]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neo_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies."cloudlibuitest"]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+# The engine drives CloudLib scenes, so CloudLib has to be loaded first.
+[[dependencies."cloudlibuitest"]]
+modId = "${mod_id}"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"

@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.api.ui.inworld.layout;
 
+import dev.vfyjxf.cloudlib.Constants;
 import dev.vfyjxf.cloudlib.api.math.Size;
 import dev.vfyjxf.cloudlib.api.ui.inworld.algorithm.AlgorithmProfile;
 import dev.vfyjxf.cloudlib.api.ui.inworld.group.ClusterToRepresentative;
@@ -60,7 +61,7 @@ public enum InworldProfile {
             AvoidanceFacet.of(Set.of(SpaceMask.screenPanel, SpaceMask.worldAnchored)),
             StabilityFacet.nameplateBaseline(),
             DegradeFacet.active(new Size(100, 26), new Size(80, 20), new Size(60, 14), new Size(24, 24)),
-            GroupFacet.of(new InworldGroup("cloudlib", "nameplates", "default"), ClusterToRepresentative.of())
+            GroupFacet.of(new InworldGroup(Constants.namespace, "nameplates", "default"), ClusterToRepresentative.of())
         )
     ), facePanel(
         AlgorithmProfile.facePanel,
@@ -115,7 +116,7 @@ public enum InworldProfile {
             AvoidanceFacet.of(Set.of(SpaceMask.screenPanel)),
             StabilityFacet.nameplateBaseline(),
             DegradeFacet.of(SpacePolicy.passive, true, true, new Size(96, 28), new Size(48, 24), new Size(24, 24)),
-            GroupFacet.of(new InworldGroup("cloudlib", "rings", "default"), OrbitAroundAnchor.of())
+            GroupFacet.of(new InworldGroup(Constants.namespace, "rings", "default"), OrbitAroundAnchor.of())
         )
     ), dock(
         AlgorithmProfile.dock,

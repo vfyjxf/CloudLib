@@ -5,7 +5,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
-// @EventBusSubscriber(modid = Constants.modId, value = Dist.CLIENT)
 class SceneManagement {
 
     // region fallback

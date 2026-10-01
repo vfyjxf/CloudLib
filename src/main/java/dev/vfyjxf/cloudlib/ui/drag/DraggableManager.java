@@ -12,7 +12,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
-// TODO:Refactor dragging system to blueprint based system.
 @ApiStatus.Internal
 public class DraggableManager {
 

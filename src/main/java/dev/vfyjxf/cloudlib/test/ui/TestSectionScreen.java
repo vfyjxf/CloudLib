@@ -53,7 +53,7 @@ public class TestSectionScreen extends BasicScreen {
         // === Section 1 ===
         var section1 = createSection("第一个分组", true);
         section1.useStyle(UIStyle.of(widthOf(TaffyDimension.percent(0.5f))));
-        var label1 = LabelWidget.of("这是第一个分组的内容").setColor(0xFF3F3F3F).setAlign(LabelWidget.TextAlign.CENTER);
+        var label1 = LabelWidget.of("这是第一个分组的内容").setColor(0xFF3F3F3F).setAlign(LabelWidget.TextAlign.center);
         label1.useStyle(
             UIStyle.of(sizeOf(TaffyDimension.percent(1f), TaffyDimension.length(200)), background(Textures.inset))
         );
@@ -92,7 +92,7 @@ public class TestSectionScreen extends BasicScreen {
         root.addWidget(section3);
 
         // === 底部提示 ===
-        var hint = LabelWidget.of("提示：点击分组标题可以展开/折叠内容").setColor(0xFF555555).setAlign(LabelWidget.TextAlign.CENTER);
+        var hint = LabelWidget.of("提示：点击分组标题可以展开/折叠内容").setColor(0xFF555555).setAlign(LabelWidget.TextAlign.center);
         hint.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f), TaffyDimension.length(30)), flexShrink(0)));
         root.addWidget(hint);
 

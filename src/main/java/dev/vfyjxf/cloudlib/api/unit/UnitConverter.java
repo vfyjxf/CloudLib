@@ -84,19 +84,19 @@ public final class UnitConverter {
         return Quantity.of(value, unit, this);
     }
 
-    public <F1, F2> Quantity<F2> convert(long amount, Unit<F1> from, Unit<F2> to) {
+    public <F, T> Quantity<T> convert(long amount, Unit<F> from, Unit<T> to) {
         return convert(Ratio.of(amount), from, to, null);
     }
 
-    public <F1, F2> Quantity<F2> convert(long amount, Unit<F1> from, Unit<F2> to, @Nullable Namespace material) {
+    public <F, T> Quantity<T> convert(long amount, Unit<F> from, Unit<T> to, @Nullable Namespace material) {
         return convert(Ratio.of(amount), from, to, material);
     }
 
-    public <F1, F2> Quantity<F2> convert(Ratio value, Unit<F1> from, Unit<F2> to) {
+    public <F, T> Quantity<T> convert(Ratio value, Unit<F> from, Unit<T> to) {
         return convert(value, from, to, null);
     }
 
-    public <F1, F2> Quantity<F2> convert(Ratio value, Unit<F1> from, Unit<F2> to, @Nullable Namespace material) {
+    public <F, T> Quantity<T> convert(Ratio value, Unit<F> from, Unit<T> to, @Nullable Namespace material) {
         Checks.checkNotNull(value, "value");
         Checks.checkNotNull(from, "from");
         Checks.checkNotNull(to, "to");
@@ -205,7 +205,7 @@ public final class UnitConverter {
          * {@code by*(...)} call the rule is classified: endpoints in the same family
          * become a family rule, endpoints in different families become a bridge.
          */
-        public <F1, F2> RuleStep convert(Unit<F1> from, Unit<F2> to) {
+        public <F, T> RuleStep convert(Unit<F> from, Unit<T> to) {
             Checks.checkNotNull(from, "from");
             Checks.checkNotNull(to, "to");
             return new RuleStep(from, to);

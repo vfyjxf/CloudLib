@@ -1,0 +1,147 @@
+// The multi-process UI test harness - a dedicated server plus N clients, one Gradle build each -
+// wired the way LDLib2's proven ldlib2-mptest.gradle is wired.
+//
+// Applied from build.gradle with:
+//     apply from: rootProject.file('gradle/cloudlib-mptest.gradle')
+// after gradle/cloudlib-uitest.gradle. Unlike that script, which only configures the existing run,
+// this one owns the three runs it creates (mpServer, mpClientA, mpClientB) and the
+// runMpTest/verifyMpTest tasks.
+//
+// Every child is a fresh Gradle invocation: it inherits the environment but none of the parent's
+// project properties, so everything a child must know arrives as a -P property on its own command
+// line - never through the environment. A Gradle client whose environment differs from the running
+// daemon's makes Gradle stop that daemon, and the parent build then dies with "Gradle build daemon
+// disappeared unexpectedly".
+//
+// A child only needs to reach the hub from here (-PMpHub). Everything else about the run - the
+// selection, the client roles, the dedicated server's game port - is broadcast over the control
+// channel once the child says hello, so there is exactly one source of truth for it.
+//
+// STATUS: complete. The orchestrator, the hub, the protocol, the game-side client/server runners and
+// the mp scenario API are all in place; ./gradlew runMpTest -PMpTest=tag:smoke runs a dedicated
+// server and two clients in lockstep and merges their reports.
+//
+// USING THIS FROM A DOWNSTREAM MOD (e.g. Nimbus): copy this file next to the project's `runs { }`
+// block and `apply from:` it, and additionally, in the project's build.gradle:
+//   * declare the harness mod in the mods block and put the three mp runs into its loaded mods, the
+//     way this project's `harnessRuns` set does - this script creates the runs but cannot know which
+//     mod container they should load;
+//   * depend on the harness artifact (dev.vfyjxf.cloudlib:cloudlib-uitest:<version>, published by
+//     `uitestModJar` + the cloudlibUiTest publication) on the runs' runtime classpath, so the
+//     orchestrator class and the MP scenario API resolve;
+//   * keep scenarios in a source set that is part of a loaded mod, and make sure every declared role
+//     has a runMpClient<Role> block whose username is ClTest<Role> (see MpRoles).
+
+// The output directory is captured as a local: inside a run or task closure the script's own
+// properties are not the closure's delegate, so a script-level name would not resolve there.
+def clMpOutDir = layout.buildDirectory.dir('cloudlib-mptest')
+def clMpOut = clMpOutDir.get().asFile.absolutePath
+def clMpProjectDir = projectDir.absolutePath
+def clMpSelection = project.findProperty('MpTest')?.toString() ?: 'all'
+def clMpClients = project.findProperty('MpClients')?.toString() ?: 'A,B'
+def clMpHub = project.findProperty('MpHub')?.toString()
+def clMpHeadless = project.hasProperty('clTestHeadless')
+
+// The directories the orchestrator reads back: 'server' and 'client<Role>'.
+def clMpRoleDir = { String role -> role == 'server' ? 'server' : 'client' + role }
+
+// What every MP run needs to know about itself. The username prefix is ClTest - LDTest belongs to
+// LDLib2's own harness - and each process gets its own game directory, so two clients never share
+// a latest.log and the server's world is the one the orchestrator prepared.
+def clMpConfigureRun = { run, String role, String gameDir, String username ->
+    run.gameDirectory = project.file(gameDir)
+    run.systemProperty 'cloudlib.mptest.role', role
+    run.systemProperty 'cloudlib.mptest.out', "${clMpOut}/${clMpRoleDir(role)}"
+    if (clMpHub != null) run.systemProperty 'cloudlib.mptest.hub', clMpHub
+    if (clMpHeadless) run.systemProperty 'cloudlib.uitest.headless', 'true'
+    if (username != null) run.programArguments.addAll('--username', username)
+}
+
+// Three new runs, each with its runType set explicitly: a run created from a separate script
+// cannot borrow a type from its name, and moddev rejects a run that has none.
+neoForge.runs {
+    mpServer {
+        server()
+        programArgument '--nogui'
+        clMpConfigureRun(delegate, 'server', 'runs/mpServer', null)
+    }
+    mpClientA {
+        client()
+        clMpConfigureRun(delegate, 'A', 'runs/mpClientA', 'ClTestA')
+    }
+    mpClientB {
+        client()
+        clMpConfigureRun(delegate, 'B', 'runs/mpClientB', 'ClTestB')
+    }
+}
+
+// Reads the merged report and fails the build unless it says PASS. This is the authority on
+// whether the run passed: the orchestrator's own exit code is informative only, so an orchestrator
+// that crashes before writing a report is still a red build.
+def clMpTestVerify = tasks.register('verifyMpTest') {
+    group = 'verification'
+    description = 'Reads the merged multi-process test report and fails unless every scenario passed.'
+    doLast {
+        def report = new File(clMpOut, 'report.json')
+        if (!report.isFile()) {
+            throw new GradleException(
+                "no multi-process test report at ${report} - the orchestrator failed before writing "
+                    + "one; see the gradle.log files under ${clMpOut}"
+            )
+        }
+        def run = new groovy.json.JsonSlurper().parse(report)
+        def totals = run.totals
+        logger.lifecycle(
+            "cloudlib-mptest ${run.status}: ${totals.passed}/${totals.scenarios} scenarios passed, "
+                + "${totals.checks - totals.checksFailed}/${totals.checks} checks passed, ${run.durationMs} ms"
+        )
+        def failures = []
+        run.scenarios.each { scenario ->
+            if (scenario.status != 'PASS') {
+                failures.add(
+                    "scenario ${scenario.name}: ${scenario.status}"
+                        + (scenario.message == null ? '' : " (${scenario.message})")
+                )
+            }
+            scenario.steps.each { step ->
+                if (step.status == 'PASS') return
+                logger.error(
+                    "  step ${step.role} ${step.index} ${step.name}: ${step.status}"
+                        + (step.waitingFor == null ? '' : " waitingFor=${step.waitingFor}")
+                )
+                if (step.error != null) {
+                    logger.error("    error ${step.error.type}: ${step.error.message}")
+                }
+            }
+        }
+        if (run.status != 'PASS' || !failures.isEmpty()) {
+            if (failures.isEmpty()) failures.add("run status ${run.status}")
+            throw new GradleException('multi-process UI test failed:\n  ' + failures.join('\n  '))
+        }
+    }
+}
+
+// The orchestrator itself. Its classpath is deliberately short - the harness mod's own output plus
+// gson - because every class it touches is Minecraft-free; the cloudlib jar entry is what makes the
+// task work from a downstream project, where the orchestrator lives in the dependency rather than in
+// build/classes.
+def clMpTest = tasks.register('runMpTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the multi-process UI test: an orchestrator, a dedicated server and one client per role.'
+    dependsOn tasks.named('classes')
+    classpath = files(sourceSets.uitestMod.output) + configurations.runtimeClasspath.filter {
+        it.name.contains('gson') || it.name.startsWith('cloudlib')
+    }
+    mainClass = 'dev.vfyjxf.cloudlib.uitest.mp.MpTestOrchestrator'
+    def clMpArgs = [
+        '--projectDir', clMpProjectDir,
+        '--out', clMpOut,
+        '--selection', clMpSelection,
+        '--clients', clMpClients
+    ]
+    if (clMpHeadless) clMpArgs.add('--headless')
+    setArgs(clMpArgs)
+    // the exit code says what happened, the report says whether it passed
+    ignoreExitValue = true
+    finalizedBy clMpTestVerify
+}

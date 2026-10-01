@@ -1,0 +1,153 @@
+# client-tests - the in-client UI test harness, run on a Linux runner under Xvfb.
+#
+# THIS TEMPLATE IS INTENTIONALLY NOT WIRED (owner decision). The only trigger is workflow_dispatch,
+# so it never runs on push or pull_request and cannot turn a normal PR red. The harness is still
+# landing phase by phase; each parked step below names the phase that turns it on.
+#
+# To enable it later, replace the `workflow_dispatch:` block with push/pull_request filters, e.g.:
+#
+#   "on":
+#     push:
+#       branches: [ main ]
+#       paths:
+#         - 'src/**'
+#         - 'gradle/cloudlib-uitest.gradle'
+#     pull_request:
+#     workflow_dispatch:
+#
+# Prerequisites on the runner:
+#   * Linux runner (ubuntu-latest) with Xvfb installed. GitHub's image does not ship xvfb-run, so
+#     each job installs it with `sudo apt-get install -y xvfb` before the client step.
+#   * Temurin 21: the project toolchain is Java 21 (build.gradle: java.toolchain.languageVersion).
+#
+# Headless-GL caveat (from the harness research - read this before blaming the harness):
+#   The client needs a REAL OpenGL 3.2-core context. Xvfb supplies one through a real (software,
+#   llvmpipe/softpipe) GL implementation, so screenshots actually render. A "headless" run with
+#   LWJGL stubbed out does NOT render - it produces black/empty captures and is not a substitute
+#   for a real context. When a run looks wrong, grep the client log for `GL_RENDERER` and confirm
+#   it names a real renderer before suspecting the harness.
+#   `-PclTestHeadless` is the switch that needs the `config/fml.toml` `earlyWindowControl=false`
+#   handling; the harness gradle script (gradle/cloudlib-uitest.gradle) owns that. This template
+#   does not pass it, because Xvfb already gives a real display.
+
+name: client-tests
+
+"on":
+  workflow_dispatch:
+
+jobs:
+  # The solo harness run: CloudLib owns the harness, so `-PclTest=all` selects every scenario.
+  client-tests:
+    name: UI client scenarios (runClientTests -PclTest=all)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # setup-gradle handles both the dependency cache and the build cache; it is the single
+      # caching mechanism this workflow uses (no separate actions/cache step).
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      # A real X display is required (see the headless-GL caveat above). The harness gradle script
+      # wires the report-check finalizer (verifyUiTest) into the run automatically, so a
+      # missing/failed report fails this step on its own - the step exit code is the harness verdict.
+      # GOLDEN CAVEAT: the golden-image baseline (cloudlib.goldenImage) is a framebuffer capture
+      # tied to the run's window size and the runner's device-pixel ratio; a committed baseline
+      # from another machine will differ in size and fail. CI therefore excludes that one
+      # scenario; to verify goldens on CI, record baselines ON A RUNNER once
+      # (-PclTestUpdateGolden) and commit them from the artifact.
+      - name: Run the client UI scenarios
+        run: xvfb-run --auto-servernum ./gradlew runClientTests -PclTest=all -PclTestExclude=cloudlib.goldenImage --console=plain
+
+      # `if: always()` so a crashed/failed run still uploads its diagnostics: report.json/txt,
+      # screenshots and the JUnit XML live under build/cloudlib-uitest (the harness outDir is
+      # `layout.buildDirectory.dir('cloudlib-uitest')` in gradle/cloudlib-uitest.gradle).
+      - name: Upload UI test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudlib-uitest-client-tests
+          path: |
+            build/cloudlib-uitest/**
+            build/reports/tests/**
+            runs/*/logs/**
+          if-no-files-found: ignore
+
+  # One offline dedicated server + one client per role (ClTestA/ClTestB), spawned as child Gradle
+  # builds by the orchestrator and joined over localhost in lockstep; the merged report lands in
+  # build/cloudlib-mptest and verifyMpTest is the fail-closed verdict.
+  mp-tests:
+    name: Multiplayer client scenarios (runMpTest -PMpTest=all)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: Run the multiplayer client scenarios
+        run: xvfb-run --auto-servernum ./gradlew runMpTest -PMpTest=all --console=plain
+
+      - name: Upload UI test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudlib-uitest-mp-tests
+          path: |
+            build/cloudlib-uitest/**
+            build/reports/tests/**
+            runs/*/logs/**
+          if-no-files-found: ignore
+
+  # Server-side GameTests (sync/expose lifecycles + the harness dist gate) run on the dedicated
+  # gametest server. No Xvfb/display is needed. The NeoForge test server exits non-zero when any
+  # *required* test fails, which makes the step exit code the verdict.
+  gametests:
+    name: GameTests (runGameTestServer)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Run the GameTest server
+        run: ./gradlew runGameTestServer --console=plain
+
+      - name: Upload GameTest artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudlib-uitest-gametests
+          path: |
+            build/cloudlib-uitest/**
+            build/reports/tests/**
+            runs/*/logs/**
+          if-no-files-found: ignore

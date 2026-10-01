@@ -286,6 +286,7 @@ public sealed interface Snapshot<T extends @Nullable Object> {
             return value;
         }
 
+        @Override
         public @Nullable T value() {
             return value;
         }

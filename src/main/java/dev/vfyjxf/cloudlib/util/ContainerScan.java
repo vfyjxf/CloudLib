@@ -42,14 +42,14 @@ public final class ContainerScan {
         double coneCos
     ) {
         BlockPos base = BlockPos.containing(eye);
-        int R = (int) Math.ceil(reach) + 1;
+        int radius = (int) Math.ceil(reach) + 1;
         double maxDistSq = (reach + 1.5) * (reach + 1.5);
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         BlockPos best = null;
         double bestScore = Double.MAX_VALUE;
-        for (int dx = -R; dx <= R; dx++) {
-            for (int dy = -R; dy <= R; dy++) {
-                for (int dz = -R; dz <= R; dz++) {
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
                     // cheap sphere cull before any vector or capability work
                     if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
                     double tx = base.getX() + dx + 0.5 - eye.x;
@@ -104,13 +104,13 @@ public final class ContainerScan {
         Predicate<BlockPos> eligible
     ) {
         BlockPos base = BlockPos.containing(eye);
-        int R = (int) Math.ceil(reach) + 1;
+        int radius = (int) Math.ceil(reach) + 1;
         double maxDistSq = (reach + 1.5) * (reach + 1.5);
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         List<BlockPos> found = new ArrayList<>();
-        for (int dx = -R; dx <= R; dx++) {
-            for (int dy = -R; dy <= R; dy++) {
-                for (int dz = -R; dz <= R; dz++) {
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
                     if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
                     double tx = base.getX() + dx + 0.5 - eye.x;
                     double ty = base.getY() + dy + 0.5 - eye.y;

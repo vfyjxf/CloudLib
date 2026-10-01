@@ -39,7 +39,7 @@ import java.util.function.UnaryOperator;
  * );
  *
  * var combined = cardStyle.merge(buttonStyle);   // button's values win per key
- * style.apply(widget.style());                   // writes into the context
+ * widget.useStyle(combined);                     // appends to the widget's style stack
  * }</pre>
  *
  * @see StyleKey

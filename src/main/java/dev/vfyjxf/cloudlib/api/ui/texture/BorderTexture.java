@@ -118,6 +118,7 @@ public record BorderTexture(
 
     // region query
 
+    @Override
     public boolean isEmpty() {
         return thicknessTop == 0 && thicknessRight == 0 && thicknessBottom == 0 && thicknessLeft == 0;
     }

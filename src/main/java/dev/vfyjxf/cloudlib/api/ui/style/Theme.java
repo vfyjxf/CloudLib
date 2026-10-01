@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.api.ui.style;
 
+import dev.vfyjxf.cloudlib.Constants;
 import dev.vfyjxf.cloudlib.api.css.ComponentValue;
 import dev.vfyjxf.cloudlib.api.css.Declaration;
 import dev.vfyjxf.cloudlib.api.css.Rule;
@@ -89,7 +90,7 @@ public final class Theme {
         path.setLength(path.length() - 1);
         // the top layer's meta describes the stack
         return new Theme(
-            ResourceLocation.fromNamespaceAndPath("cloudlib", path.toString()),
+            ResourceLocation.fromNamespaceAndPath(Constants.namespace, path.toString()),
             new Stylesheet(rules),
             layers.get(layers.size() - 1).meta()
         );

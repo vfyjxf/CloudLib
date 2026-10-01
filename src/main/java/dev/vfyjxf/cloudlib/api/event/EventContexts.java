@@ -44,9 +44,9 @@ public final class EventContexts {
         throw new UnsupportedOperationException();
     }
 
-    static CommonContext emptyCommon = new CommonContext(null);
-    static CancelableContext emptyCancelable = new CancelableContext(null);
-    static InterruptibleContext emptyInterruptible = new InterruptibleContext(null);
-    static BubbleContext emptyBubble = new BubbleContext(null);
-    static IntentContext emptyIntent = new IntentContext(null);
+    static final CommonContext emptyCommon = new CommonContext(null);
+    static final CancelableContext emptyCancelable = new CancelableContext(null);
+    static final InterruptibleContext emptyInterruptible = new InterruptibleContext(null);
+    static final BubbleContext emptyBubble = new BubbleContext(null);
+    static final IntentContext emptyIntent = new IntentContext(null);
 }

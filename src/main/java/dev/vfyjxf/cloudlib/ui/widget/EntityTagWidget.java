@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 public final class EntityTagWidget extends Widget {
 
     private static final int minW = 26;
-    private static final int H = 12;
+    private static final int height = 12;
     private static final int hpLow = 0xFFE06666;
 
     private final LivingEntity entity;
@@ -31,7 +31,7 @@ public final class EntityTagWidget extends Widget {
             var font = context.font();
             // name + room for a two-digit hp suffix
             int w = font.width("◇ " + name()) + font.width(" 99");
-            return new FloatSize(Math.max(minW, w), H);
+            return new FloatSize(Math.max(minW, w), height);
         }));
     }
 

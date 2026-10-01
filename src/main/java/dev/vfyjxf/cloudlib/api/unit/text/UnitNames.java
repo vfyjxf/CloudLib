@@ -71,7 +71,7 @@ public interface UnitNames {
             return new UnitNames() {
                 @Override
                 public String name(Unit<?> unit) {
-                    return namesCopy.getOrDefault(unit, UnitNames.derive(unit));
+                    return namesCopy.getOrDefault(unit, derive(unit));
                 }
 
                 @Override

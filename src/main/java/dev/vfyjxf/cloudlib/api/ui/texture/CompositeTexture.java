@@ -60,6 +60,7 @@ public class CompositeTexture implements BatchableTexture {
         return layers.size();
     }
 
+    @Override
     public boolean isEmpty() {
         return layers.isEmpty();
     }

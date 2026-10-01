@@ -80,7 +80,7 @@ public record MenuInfo<M extends BasicMenu<?>, A>(
 
     @SafeVarargs
     @SuppressWarnings("unchecked")
-    // TODO:提供一套注解驱动的注册方法或者类似Block那类的注册方法，将声明区分开
+    // TODO:provide an annotation-driven registration method (or a Block-style one) that separates the declaration
     public static <M extends BasicMenu<?>, A, P, S extends Screen & MenuAccess<M>> MenuInfo<M, A> create(
         ResourceLocation menuTypeId,
         MenuFactory<M, A> menuFactory,

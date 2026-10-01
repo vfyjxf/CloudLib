@@ -114,8 +114,11 @@ public abstract class MergeablePerformer<T> implements MutablePerformer<T> {
             this.priority = priority;
         }
 
+        // This entry is ordered, not equated: it is only ever held in a FastList that is sorted with
+        // `sort(PerformerEntry::compareTo)` — never in a TreeSet/TreeMap — and two entries of the same priority
+        // are deliberately distinct, so there is no equals/hashCode contract for Comparable to keep.
         @Override
-        public int compareTo(MergeablePerformer.PerformerEntry<T> o) {
+        public int compareTo(MergeablePerformer.PerformerEntry<T> o) { // NOPMD
             return Integer.compare(o.priority, priority);
         }
 

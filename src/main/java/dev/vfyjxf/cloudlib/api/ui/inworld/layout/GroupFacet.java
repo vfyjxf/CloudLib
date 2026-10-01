@@ -22,9 +22,12 @@ public record GroupFacet(InworldGroup group, GroupStrategy strategy) {
         Objects.requireNonNull(strategy, "strategy");
     }
 
-    /** Ungrouped: the default posture. */
+    /**
+     * Ungrouped: the default posture. {@code "ungrouped"} is a sentinel identity no element
+     * declares — never a mod namespace — so it is deliberately not {@code Constants.namespace}.
+     */
     public static GroupFacet none() {
-        return new GroupFacet(new InworldGroup("ungrouped", "none", "singleton"), NoGrouping.instance);
+        return new GroupFacet(new InworldGroup("ungrouped", "none", "singleton"), NoGrouping.instance); // NOPMD
     }
 
     /** A grouped facet. */

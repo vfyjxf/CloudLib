@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.internal.ui.style;
 
 import com.google.gson.JsonParser;
+import dev.vfyjxf.cloudlib.Constants;
 import dev.vfyjxf.cloudlib.api.css.CssError;
 import dev.vfyjxf.cloudlib.api.css.CssParser;
 import dev.vfyjxf.cloudlib.api.css.Rule;
@@ -251,7 +252,7 @@ public final class StyleLoader extends SimplePreparableReloadListener<StyleLoade
             }
         }
         if (wanted.isEmpty()) {
-            ResourceLocation standard = ResourceLocation.fromNamespaceAndPath("cloudlib", "standard");
+            ResourceLocation standard = ResourceLocation.fromNamespaceAndPath(Constants.namespace, "standard");
             if (resolved.containsKey(standard)) {
                 wanted.add(standard);
             }

@@ -98,15 +98,6 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
     @Nullable
     Object key;
 
-    // TODO:WIP
-    /**
-     * The blueprint of the widget.
-     */
-    @Nullable
-    Blueprint<?> blueprint;
-
-    final StateSlot.StateContext stateContext = new StateSlot.StateContext();
-
     boolean tickable = false;
 
     // endregion
@@ -387,7 +378,6 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
         this.scene = scene;
         this.context = context;
         this.nodeId = scene.tree.newLeaf(this.style.layoutStyle());
-        // TODO:Blueprint support!
         if (parent != null) {
             scene.tree.insertChildAtIndex(parent.nodeId(), parent.children.indexOf(this), nodeId);
         }
@@ -407,7 +397,6 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
     }
 
     void unmount() {
-        // TODO:Blueprint support!
         var scene = this.scene;
         if (scene == null) {
             // never mounted: queued as created under a mounted parent and unmounted
@@ -452,8 +441,6 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
         events().clearAllListeners();
         lifecycle = Lifecycle.destroyed;
     }
-
-    public void onStateChanged() {}
 
     // endregion
 
@@ -1757,6 +1744,7 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
 
     // region utils
 
+    @Override
     public final <T extends WidgetEvent> Widget onEvent(EventDefinition<T> definition, T listener) {
         EventHandler.super.onEvent(definition, listener);
         return this;

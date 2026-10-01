@@ -9,6 +9,7 @@ plugins {
     id "me.champeau.jmh" version "0.7.2"
     id 'dev.vfyjxf.cloudlib.lang'
     id 'dev.vfyjxf.cloudlib.style'
+    id 'dev.vfyjxf.cloudlib.pmd'
     id "net.ltgt.errorprone" version "4.4.0"
 }
 
@@ -40,6 +41,16 @@ tasks.named('clean', Delete) {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// the in-client UI test harness: dev-only instrumentation, inert without -PclTest* properties.
+// Applied before the neoForge block because the mods block below hangs the uitest source set off
+// the cloudlib mod, and naming that source set needs it to exist.
+apply from: rootProject.file('gradle/cloudlib-uitest.gradle')
+
+// the multi-process harness: the same instrumentation run across a dedicated server and N clients,
+// driven by an orchestrator that owns the hub and the child Gradle builds. Applied right after the
+// solo harness; it is inert unless its own runMpTest/runMp* tasks are asked for.
+apply from: rootProject.file('gradle/cloudlib-mptest.gradle')
+
 configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
@@ -68,7 +79,9 @@ neoForge {
         }
         gameTestServer {
             type = "gameTestServer"
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            // the harness mod's own game tests - the MP scenario dist gate - only exist in the
+            // cloudlibuitest mod, so the game-test server has to have that namespace enabled too
+            systemProperty 'neoforge.enabledGameTestNamespaces', "${project.mod_id},cloudlibuitest"
         }
 
         data {
@@ -94,12 +107,42 @@ neoForge {
         "${mod_id}" {
             sourceSet(sourceSets.main)
         }
+        // the dev-only UI test harness, a mod of its own: only the harness runs (clientTests,
+        // mpServer, mpClientA, mpClientB) load it, and the jar task never sees it. Its mods.toml,
+        // mixin config and @Mod entry point come from uitestModEntry, so a harness run gets code and
+        // definition from one mod folder.
+        cloudlibuitest {
+            sourceSet(sourceSets.uitestMod)
+            sourceSet(sourceSets.uitestModEntry)
+            sourceSet(sourceSets.uitest)
+        }
+        // The unit-test composition: main and the harness code in ONE mod, with main's mods.toml as
+        // its only metadata. FML appends src/test to the mod under test and builds a JPMS layer from
+        // the mod folders, and a layer forbids two modules that contain the same package — the tests
+        // cover both main's and the harness's packages, so they and the harness have to share the
+        // module the tests are attached to. No run loads this mod; unitTest alone does.
+        cloudlibUnitTest {
+            sourceSet(sourceSets.main)
+            sourceSet(sourceSets.uitestMod)
+        }
     }
 
     unitTest {
         enable()
-        testedMod = mods."${mod_id}"
+        testedMod = mods.cloudlibUnitTest
+        loadedMods.set([mods.cloudlibUnitTest])
     }
+}
+
+// A run's loaded mods default to every registered mod, so every run's set is named explicitly:
+// the ordinary runs load the plain library, the harness runs additionally load the dev-only
+// cloudlibuitest mod, and no run ever loads the unit-test composition. The game-test server counts
+// as a harness run: its cloudlibuitest game tests (the MP scenario dist gate) only exist there.
+def harnessRuns = ['clientTests', 'mpServer', 'mpClientA', 'mpClientB', 'gameTestServer'] as Set
+def cloudlibMod = neoForge.mods.getByName(project.mod_id.toString())
+def cloudlibUiTestMod = neoForge.mods.getByName('cloudlibuitest')
+neoForge.runs.configureEach { run ->
+    run.loadedMods.set(harnessRuns.contains(run.name) ? [cloudlibMod, cloudlibUiTestMod] : [cloudlibMod])
 }
 
 sourceSets {
@@ -110,6 +153,18 @@ sourceSets {
             exclude '**/.cache/**'
         }
     }
+    // knowledge-base sample code: compile-only usage showcase for docs/kb,
+    // referenced from the kb files by <!-- sample:Class#method --> markers
+    samples {
+        java {
+            srcDir 'src/samples/java'
+        }
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('compileSamplesJava')
 }
 
 repositories {
@@ -175,6 +230,11 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
     testImplementation "net.neoforged:testframework:${project.neo_version}"
     testImplementation 'com.palantir.javapoet:javapoet:0.6.0'
+    // the harness engine lives in the dev-only mod source set now; the unit tests still compile and
+    // run against its classes. Only classesDirs rides the test classpath - the harness mod's
+    // resources carry a second neoforge.mods.toml, and a duplicate breaks mod discovery.
+    testImplementation sourceSets.uitestMod.output.classesDirs
+    testRuntimeOnly sourceSets.uitestMod.output.classesDirs
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
     jmh "org.openjdk.jmh:jmh-core:1.37"

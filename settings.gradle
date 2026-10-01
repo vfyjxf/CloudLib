@@ -14,5 +14,10 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0'
 }
 
+// the cloudlang-plugin build again, this time for dependency substitution: the includeBuild in
+// pluginManagement above only serves plugin resolution, so 'dev.vfyjxf:cloudpmd:0.1.0' — the
+// module the pmd plugin puts on PMD's classpath — would otherwise have to come from a repository
+includeBuild 'cloudlang-plugin'
+
 //don't uncomment this,intellij idea has a bug when name doesn't match folder name
 //rootProject.name = 'CloudLib'

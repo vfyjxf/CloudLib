@@ -726,6 +726,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         @Override
         public void tick() {
+            super.tick();
             if (width() <= 0) return;
 
             int available = width() - 8; // 4px padding each side, always room for close

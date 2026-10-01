@@ -341,7 +341,7 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
 
     /**
      * Not implemented.
-     * TODO: 支持更多类型的quick move
+     * TODO: support more kinds of quick move
      */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {

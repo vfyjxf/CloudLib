@@ -40,7 +40,7 @@ public class LabelWidget extends Widget {
     // region types
 
     public enum TextAlign {
-        left, CENTER, right
+        left, center, right
     }
 
     // endregion
@@ -84,7 +84,7 @@ public class LabelWidget extends Widget {
         if (align == null) return TextAlignment.left;
         return switch (align) {
             case left -> TextAlignment.left;
-            case CENTER -> TextAlignment.center;
+            case center -> TextAlignment.center;
             case right -> TextAlignment.right;
         };
     }

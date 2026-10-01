@@ -6,11 +6,9 @@ import dev.vfyjxf.cloudlib.api.util.MutableLists;
 import net.lenni0451.reflect.accessor.FieldAccessor;
 import net.minecraft.nbt.CompoundTag;
 import org.eclipse.collections.api.factory.Maps;
-import org.eclipse.collections.api.factory.Stacks;
 import org.eclipse.collections.api.list.ImmutableList;
 import org.eclipse.collections.api.list.MutableList;
 import org.eclipse.collections.api.map.MutableMap;
-import org.eclipse.collections.api.stack.MutableStack;
 
 import java.lang.reflect.Field;
 import java.util.function.Function;
@@ -48,18 +46,6 @@ public class SerializerManager {
         var cache = typeSerializers.get(clazz);
         if (cache != null) return (SavableSerializer<T>) cache;
 
-        MutableStack<Class<?>> typeTree = Stacks.mutable.empty();
-        Class<?> type = clazz;
-        while (type != null && type != Object.class) {
-            typeTree.push(type);
-            type = type.getSuperclass();
-        }
-        MutableStack<SavableSerializer<?>> serializers = Stacks.mutable.empty();
-        while (!typeTree.isEmpty()) {
-            Class<?> currentType = typeTree.pop();
-            SavableSerializer<?> serializer = typeSerializers.get(currentType);
-            if (serializer == null) {}
-        }
         throw new UnsupportedOperationException("Not implemented yet");
     }
 

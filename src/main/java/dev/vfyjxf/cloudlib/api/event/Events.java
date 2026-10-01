@@ -28,7 +28,6 @@ import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Opcodes;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -397,15 +396,11 @@ public final class Events {
      * <a href="https://gist.github.com/burningtnt/65e1d9bfb2000e69c852335b178692e8">code from</a>
      */
     private enum VMStackType {
-        object(ALOAD, Opcodes.ARETURN, 1), number(Opcodes.ILOAD, Opcodes.IRETURN, 1), floatType(
-            Opcodes.FLOAD,
-            Opcodes.FRETURN,
-            1
-        ), doubleType(
-            Opcodes.DLOAD,
-            Opcodes.DRETURN,
+        object(ALOAD, ARETURN, 1), number(ILOAD, IRETURN, 1), floatType(FLOAD, FRETURN, 1), doubleType(
+            DLOAD,
+            DRETURN,
             2
-        ), longType(Opcodes.LLOAD, Opcodes.LRETURN, 2), voidType(-1, Opcodes.RETURN, 0);
+        ), longType(LLOAD, LRETURN, 2), voidType(-1, RETURN, 0);
         private final int loadingOpcode, returnOpcode, stackWidth;
 
         VMStackType(int loadingOpcode, int returnOpcode, int stackWidth) {

@@ -741,7 +741,7 @@ public final class Scene {
         //        if (!destroyingWidgets.remove(widget)) {
         //            throw new IllegalStateException("Widget: " + widget + " is not being destroyed!");
         //        }
-        // TODO:完善reuse的流程，让上面的检查能够工作
+        // TODO:complete the reuse flow so the check above can work
         WidgetTree.walkBreadthFirst(widget, true, -1, (w, depth) -> {
             destroyingWidgets.remove(w);
             retainedWidgets.add(w);

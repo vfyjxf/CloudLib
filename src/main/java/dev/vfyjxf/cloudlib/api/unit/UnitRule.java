@@ -45,11 +45,11 @@ public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean
         return new UnitRule(from, to, ratio, Kind.matter, false, material);
     }
 
-    public static <F1, F2> UnitRule bridge(Unit<F1> from, Unit<F2> to, Ratio ratio) {
+    public static <F, T> UnitRule bridge(Unit<F> from, Unit<T> to, Ratio ratio) {
         return new UnitRule(from, to, ratio, Kind.bridge, false, null);
     }
 
-    public static <F1, F2> UnitRule bridge(Namespace material, Unit<F1> from, Unit<F2> to, Ratio ratio) {
+    public static <F, T> UnitRule bridge(Namespace material, Unit<F> from, Unit<T> to, Ratio ratio) {
         return new UnitRule(from, to, ratio, Kind.bridge, false, material);
     }
 
@@ -57,11 +57,11 @@ public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean
      * A bridge that can never be overridden by a later rule for the same pair;
      * used by convention packs whose ratios must not mix silently.
      */
-    public static <F1, F2> UnitRule fixedBridge(Unit<F1> from, Unit<F2> to, Ratio ratio) {
+    public static <F, T> UnitRule fixedBridge(Unit<F> from, Unit<T> to, Ratio ratio) {
         return new UnitRule(from, to, ratio, Kind.bridge, true, null);
     }
 
-    public static <F1, F2> UnitRule fixedBridge(Namespace material, Unit<F1> from, Unit<F2> to, Ratio ratio) {
+    public static <F, T> UnitRule fixedBridge(Namespace material, Unit<F> from, Unit<T> to, Ratio ratio) {
         return new UnitRule(from, to, ratio, Kind.bridge, true, material);
     }
 
