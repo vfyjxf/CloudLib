@@ -4,14 +4,14 @@
 
 ## Mental model
 
-A run is one Gradle child per process (a dedicated server, then one client per role) plus a bare-JVM orchestrator hosting a `Hub`. Every process scans the same `@MpScenario` classes, calls `configure` and `define`, and walks the identical ordered segment list — which is why `define` must be deterministic and must run on the dedicated dist too. A segment is owned by exactly one kind of process; everybody else parks on a barrier keyed `(scenario, segment index, reporter role)`, polling the hub's mirror frame by frame, never a blocking wait. Cross-process reads are two-frame probe round trips: `sync` compares canonical Gson JSON until it converges, `fetch` stores the answer in the client's scratch state. Each process writes its own `report.json`; `ReportMerge` unions them, stamping the owning role on every step.
+A run is one Gradle child per process (a dedicated server, then one client per role) plus a bare-JVM orchestrator hosting a `Hub`. Every process scans the same `@MpScenario` classes, calls `configure` and `define`, and walks the identical ordered segment list — which is why `define` must be deterministic and must run on the dedicated dist too. A segment is owned by exactly one kind of process; everybody else parks on a barrier keyed `(scenario, segment index, reporter role)`, polling the hub's mirror frame by frame, never a blocking wait. Cross-process reads are two-frame probe round trips: `sync` compares canonical Gson JSON to convergence, `fetch` stores the answer in the client's scratch state. Each process writes its own `report.json`; `ReportMerge` unions them, stamping the owning role on every step.
 
 ## Packages & imports
 
-- `dev.vfyjxf.cloudlib.uitest.mp` — scenario API *and* the Minecraft-free control layer (`MpMessages`, `MpHubClient`, `Hub`, `MpTestOrchestrator`, `ReportMerge`, `ChildBuilds`); the orchestrator loads the latter, so it may not touch Minecraft, NeoForge or slf4j.
+- `dev.vfyjxf.cloudlib.uitest.mp` — scenario API *and* the Minecraft-free control layer (`MpMessages`, `MpHubClient`, `Hub`, `MpTestOrchestrator`, `ReportMerge`, `ChildBuilds`); the orchestrator loads the latter, so it must stay Minecraft-free.
 - `dev.vfyjxf.cloudlib.uitest.api` — the solo DSL a client block reuses (`ScenarioBuilder`, `TestContext`, `Status`, `RunConfig`).
 - `dev.vfyjxf.cloudlib.uitest.gametest` — server-side game tests plus `TestViewer`.
-- `dev.vfyjxf.nimbus.dev.uitest` — the consumer-side MP scenario.
+- `dev.vfyjxf.nimbus.dev.uitest` — the consumer's demo-driven MP scenario; `dev.vfyjxf.nimbus.uitest` — the demo-free one (`../NimbusProjection/src/uitest/java`, outside the roots).
 
 ## API quick reference
 
@@ -57,7 +57,7 @@ Drawn from `scenario:cloudlib.mpSmoke`, `scenario:cloudlib.mpSkipProof`, `scenar
 
 ## Contracts & pitfalls
 
-- Never put a client-only type where the JVM resolves it while `define` runs — a lambda *erased signature* or class literal, even in a lambda body that only a client executes. Only bodies are safe; the dedicated server loads the class to build the list (`MpScenarioBuilder.java:19-27`; `MpSkipProofScenario.java:32`). `MpScenarioDistLoadingTest` is the gate.
+- Never put a client-only type where the JVM resolves it while `define` runs — a lambda *erased signature* or class literal, even in a client-only lambda body. Only bodies are safe; the dedicated server loads the class to build the list (`MpScenarioBuilder.java:19-27`; `MpSkipProofScenario.java:32`).
 - Must declare at least one segment, at least one role, and every role a segment names — `requireClient` throws at define (`MpScenarioBuilder.java:221`), the gate rejects the rest (`MpScenarioDistLoadingTest.java:59,64,85`).
 - Must never block a step body: a barrier `context.repeat(...)`s frame by frame and a probe needs two frames (`MPClientSession.java:231,258`).
 - Never `sync` a live float — it compares Gson strings; use `fetch`, and `Double.class` for any bare JSON number (`MpScenarioBuilder.java:97,135`).

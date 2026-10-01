@@ -23,7 +23,7 @@ Find the row whose trigger matches what you are about to do; the second column n
 - Every signature is copied from source verbatim, parameter types, generics and `@Nullable` included.
 - Every claim carries a `File.java:line` anchor pointing at the code that justifies it.
 - One file per topic, and no file above 8192 bytes.
-- Runnable scenarios live under the harness roots — `src/uitest/java` in CloudLib and `src/dev/java` in Nimbus — and are expected to load in a `runClientTests`/`runMpTest` run.
+- Runnable scenarios live under the harness roots — `src/uitest/java` in CloudLib, `src/uitest/java` (demo-free) and `src/dev/java` (demo-driven) in Nimbus — and are expected to load in a `runClientTests`/`runMpTest` run.
 - Scenarios are cited with `scenario:<name>` tokens, each naming a real `@ClientScenario` or `@MpScenario` under the roots; there are no `<!-- sample: -->` markers in this set.
 
 ## Per-file template (M1, fixed section order)
@@ -54,4 +54,4 @@ The Gradle gates that keep the harness itself honest — `runClientTests`, `runM
 
 ## Library KB
 
-Everything named `dev.vfyjxf.cloudlib.*` outside the harness packages is documented in the CloudLib knowledge base at `../../docs/kb/_index.md`. Library API facts live there and only there; a harness topic links across to it and never restates one. This set owns the harness surface alone: `dev.vfyjxf.cloudlib.uitest.*`, the `dev.vfyjxf.cloudlib.mixin.uitest` seams, and the consumer scenarios under `dev.vfyjxf.nimbus.dev.uitest`.
+Everything named `dev.vfyjxf.cloudlib.*` outside the harness packages is documented in the CloudLib knowledge base at `../../docs/kb/_index.md`. Library API facts live there and only there; a harness topic links across to it and never restates one. This set owns the harness surface alone: `dev.vfyjxf.cloudlib.uitest.*`, the `dev.vfyjxf.cloudlib.mixin.uitest` seams, and the consumer scenarios under `dev.vfyjxf.nimbus.dev.uitest` — plus Nimbus's demo-free ones under `dev.vfyjxf.nimbus.uitest` (`../NimbusProjection/src/uitest/java`), which this checker's roots do not cover.

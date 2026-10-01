@@ -110,3 +110,22 @@ Scenario tokens (all six registered; two checked by hand against the declaration
 **trustworthy** — 73/73 anchor lines are in range and land on the construct the claim names, all 6 scenario
 tokens are registered, the seven sections and the table header are exact, no CJK, 8162 B, and
 `python3 docs/kb-uitest/tools/kb_check.py` reports PASS 7 files 0/0 after the six fixes above.
+
+## Addendum 2026-10-01 — Nimbus split its scenarios, so the harness run composition changed
+
+Nimbus's scenarios split into two mods. The demo-free ones (`nimbus.exitAnimation`, `nimbus.lodTiers`,
+`nimbus.yieldOverlap`, `nimbus.tunings`) left `src/dev` for a new `uitest` source set — package
+`dev.vfyjxf.nimbus.uitest`, mod `nimbusuitest`; the demo-driven ones stayed in `src/dev`
+(`dev.vfyjxf.nimbus.dev.uitest`, the `nimbusdev` mod), which no harness run loads any more.
+`content/perf` and `content/admin` also left the engine for `src/dev`.
+
+Facts updated in 07: the mental model's scenario sentence; the Packages bullet (a second package
+line, `dev.vfyjxf.nimbus.uitest`, noted as outside this checker's roots, which still scan
+`../NimbusProjection/src/dev/java` alone); pitfall 2 (`devCompileOnly`/`uitestCompileOnly`,
+`verifyRunIsolation` now pinning `nimbus,nimbusuitest`, anchors `:240-241`, `:327,375`); pitfall 3
+(the jar-purity prefix list, anchors `:397,401`, `:422`); the See-also consumer paths.
+
+Budget: the new facts took the file to 8613 B, so the minimal example lost its
+`.action(... contentLines ...)` line and its screenshot step (both probes stay in the quick-reference
+rows) and four prose clauses were compressed — 8076 B, `kb_check.py` PASS 7 files, 0 failures,
+0 warnings. Root coverage was deliberately left alone; see the `_index` addendum.

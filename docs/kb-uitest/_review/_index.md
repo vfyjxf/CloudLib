@@ -74,3 +74,33 @@ harness step's own contract, so they are citations rather than restatement; flag
 describes exactly what `tools/kb_check.py` does (verified function by function and constant by constant),
 the boundary rule is stated and honoured on this page, all links resolve, no CJK, and the checker reports
 PASS 7 files 0/0 with this page unchanged.
+
+## Addendum 2026-10-01 — the Library KB paragraph gained Nimbus's second scenario mod
+
+Nimbus moved its demo-free harness scenarios out of `src/dev` into its own `src/uitest` source set
+(package `dev.vfyjxf.nimbus.uitest`, mod `nimbusuitest`), and the harness runs now load that mod
+instead of `nimbusdev`. The "This set owns the harness surface alone" sentence therefore names both
+packages and states plainly that this checker's roots do not cover the new one — `ROOTS` still scans
+`../NimbusProjection/src/dev/java`, and extending it would be a tool change with its own
+`_manifest.yaml` and scenario-token consequences (the four moved scenario names would then have to
+resolve). Left as a recorded gap rather than a silent one.
+
+## Addendum 2026-10-02 — the scenario-roots rule gained Nimbus's demo-free root
+
+The rules bullet said runnable scenarios live "under the harness roots — `src/uitest/java` in CloudLib and
+`src/dev/java` in Nimbus", which stopped being the whole truth once Nimbus's demo-free scenarios moved to its
+own `src/uitest/java` source set (`dev.vfyjxf.nimbus.uitest`, mod `nimbusuitest`). The bullet now names both
+Nimbus roots and their roles: `src/uitest/java` (demo-free) and `src/dev/java` (demo-driven).
+
+The rest of the page needed no change:
+
+- The manifest-coverage bullet names the checker's own four roots, which are unchanged — extending `ROOTS` to
+  `../NimbusProjection/src/uitest/java` remains a tool change with its own `_manifest.yaml` and scenario-token
+  consequences (see the previous addendum).
+- No Nimbus scenario group is enumerated anywhere on this page or in the topic files, so the new `nimbus-world`
+  client group and its MP scenario make nothing here stale. They cannot be cited as `scenario:` tokens either:
+  the demo-free names sit outside the checker's roots, so a citation would fail its scenario-validity rule
+  rather than document anything.
+
+Byte accounting: 6171 → **6216** (+45). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 7 topic files,
+0 failures / 0 warnings.

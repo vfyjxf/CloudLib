@@ -72,3 +72,25 @@ is fixed below. Spot checks:
 every signature reproduced verbatim (annotation members, `sync`/`syncAll`/`fetch`/`fetchOn` argument
 order included), all 3 scenario tokens registered, seven sections in the fixed order, 3-column table,
 8146/8192 bytes, 0 CJK, all cross-links resolve, no claim contradicted by source.
+
+## Addendum 2026-10-02 — the consumer's second MP scenario (P5)
+
+The Nimbus world-content phase added a demo-free MP scenario, `nimbus.world.syncedFurnace`
+(`../NimbusProjection/src/uitest/java/dev/vfyjxf/nimbus/uitest/MpWorldSyncedFurnaceScenario.java`, group
+`nimbus-world`), beside the existing demo-driven `nimbus.syncedPanel`
+(`../NimbusProjection/src/dev/java/dev/vfyjxf/nimbus/dev/uitest/MpSyncedPanelScenario.java`). The packages
+bullet named only the `dev.uitest` one, which read as "the consumer has one MP scenario"; it now names both,
+marking the demo-driven one and the demo-free one separately, and notes the demo-free package sits outside
+this checker's roots.
+
+Byte accounting: 8146 → **8185** (+39), 7 B under the cap. The added fact did not fit the old headroom, so two
+verbose clauses were trimmed: the `uitest.mp` bullet's "it may not touch Minecraft, NeoForge or slf4j" →
+"it must stay Minecraft-free" (the Minecraft-free control layer is already named in the same clause), the
+mental model's "until it converges" → "to convergence", and the dist-safety pitfall's "even in a lambda body
+that only a client executes" → "even in a client-only lambda body"; the removed
+"`MpScenarioDistLoadingTest` is the gate" tail is carried in full by the next bullet's
+`MpScenarioDistLoadingTest.java:59,64,85` anchor.
+
+`python3 docs/kb-uitest/tools/kb_check.py` → PASS, 7 topic files, 0 failures / 0 warnings. The MP scenario's
+`@MpScenario(name = "nimbus.world.syncedFurnace", group = "nimbus-world", tags = {"nimbus", "mp", "world"})`
+was read off source, not inferred.
