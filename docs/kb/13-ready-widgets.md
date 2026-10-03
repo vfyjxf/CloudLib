@@ -4,7 +4,7 @@
 
 ## Mental model
 
-The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each an ordinary tree node: build it with a static factory (a few expose a constructor), shape it with fluent setters, hand it to `addWidget`/`addChild`. Mounting, focus, listeners, dragging are doc 01's; here constructors stay private behind `create()`/`of(...)` and every setter returns the concrete type. A `Supplier<T>` or DoubleSupplier argument is re-read every render, so a live value tracks its source with no setter call or relayout. Compound controls own `::part(name)` sub-nodes — absolute `WidgetPart.java:64`, flowed `PartNode.java:45` — painted by the stylesheet, not code. Rendering prefers the resolved `style().visualContext()` slot; a setter's texture is only the fallback.
+The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each an ordinary tree node: build it with a static factory (a few expose a constructor), shape it with fluent setters, hand it to `addWidget`/`addChild`. Mounting, focus, listeners, dragging are doc 01's; here constructors stay private behind `create()`/`of(...)` and every setter returns the concrete type. Compound controls own `::part(name)` sub-nodes — absolute `WidgetPart.java:64`, flowed `PartNode.java:45` — painted by the stylesheet, not code.
 
 ## Packages & imports
 
@@ -36,7 +36,7 @@ The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each an or
 | `EntityPreviewWidget(Supplier<@Nullable ? extends Entity>, int width, int height[, int scale, boolean followMouse])` | entity preview | supplier re-read per frame; `scale <= 0` auto-fits (`EntityPreviewWidget.java:50,64,76`) |
 | `EntityTagWidget(LivingEntity[, @Nullable String label])` | entity tag | public constructor (`EntityTagWidget.java:23,27`) |
 | `ProgressBarWidget.create([DoubleSupplier])` | progress meter | `leftToRight`/`rightToLeft`/`topToBottom`/`bottomToTop`; supplier re-read per render (`ProgressBarWidget.java:29,67,97,113`) |
-| `InfoBarWidget.of(double\|DoubleSupplier)` / `segmented(Segment...|List<Segment>)` / `Segment.of(double[, String styleClass])` | info bar | left→right declaration order, clipped on overrun; only the class matters (`styleOk`/`styleWarn`/`styleDanger`/`styleInfo`); supplier re-read per render (`InfoBarWidget.java:121,131,136,157,401`) |
+| `InfoBarWidget.of(double\|DoubleSupplier)` / `segmented(Segment...|List<Segment>)` / `Segment.of(double[, String styleClass])` | info bar | declaration order, clipped; class per segment (`styleOk`/`styleWarn`/`styleDanger`/`styleInfo`); shape is the sheet's — `--pattern` (`none`/`stripes`/`hatch`/`dots`) in `--pattern-ink`, `--fill-bevel` for the edge, `--fill-wash` below, `--fill-rule` (`under`/`through`/`meniscus`) in `--fill-rule-ink`, `--frame-thickness` insets; axes/ticks: [16](16-meter-widgets.md) (`InfoBarWidget.java:134,144,149,170,414,509,512,515,518,521,524,527`) |
 | `HealthPlateWidget.of(LivingEntity)`; `HealthPlateWidget(DoubleSupplier,DoubleSupplier,Supplier<@Nullable Component>[, BooleanSupplier, IntSupplier])` | health plate | Neat-style: ≥52px, 4px bar, ≤3 numbers; values pulled per render; custom name italic (`HealthPlateWidget.java:67,85,115`) |
 | `IconRowWidget.items(List<ItemStack>, int max)` / `single(ItemStack)`; `SlotGridWidget(int columns)`; `ItemStripWidget()` | item cells | 18px cells at `index * cell` (strip 17px, max 9); `IconRenderMode.flat` batches the atlas sprite, `.model` the vanilla 3D renderer (`IconRowWidget.java:57,112,142`; `SlotGridWidget.java:39,60`; `ItemStripWidget.java:21,30`; `IconRenderMode.java:16`) |
 | `SectionHeaderWidget.of(String\|Component\|RichText)` | section header | parts `::part(title)`/`::part(rule)`; sheet `height` beats `setRuleThickness` (`SectionHeaderWidget.java:67,132,142,166`) |
@@ -67,7 +67,7 @@ PanelWidget demo() {
 ## Contracts & pitfalls
 
 - Never assume a public constructor: only `EntityTagWidget.java:23`, `EntityPreviewWidget.java:50`, `HealthPlateWidget.java:77,85`, `ItemStripWidget.java:21`, `SlotGridWidget.java:39` are public.
-- Never push a live value through a setter each frame — pass the supplier (`ProgressBarWidget.java:97`; `InfoBarWidget.java:126`; `HealthPlateWidget.java:97`): a supplied value is read per render, no relayout.
+- Never push a live value through a setter each frame — pass the supplier (`ProgressBarWidget.java:97`; `InfoBarWidget.java:139`; `HealthPlateWidget.java:97`): a supplied value is read per render, no relayout.
 - A setter's texture never outranks a theme (`ButtonWidget.java:212`; `ToggleWidget.java:135`): most `renderInternal`s take the resolved background, falling back only when the sheet paints none.
 - Never expect taffy to measure the item cells (`IconRowWidget.java:57`, `SlotGridWidget.java:39`, `ItemStripWidget.java:21`): they are absolute, so each widget declares its own size in a default style (`IconRowWidget.java:177`; `SlotGridWidget.java:83`).
 

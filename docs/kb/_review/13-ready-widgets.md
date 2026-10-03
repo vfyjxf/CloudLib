@@ -243,3 +243,87 @@ a set-wide decision for the coordinator, not a per-file defect.
 **Verdict: rewrite-faithful.** Parity complete, fact contract fully covered, style genuinely recomposed,
 2 signature-fidelity defects fixed. Gate state: `kb_check.py` PASS — 15 topic files, 0 failures,
 0 warnings; `wc -c` 8167 ≤ 8192.
+
+## Addendum — 2026-10-02 (InfoBarWidget fill shape)
+
+Source change: `InfoBarWidget.java` gained the theme-declared fill shape — `--pattern`
+(`none`/`stripes`/`hatch`/`dots`, `StyleVar.ident` at `:505`), `--pattern-ink` (`StyleVar.color` at `:508`)
+and `--fill-bevel` (`StyleVar.bool` at `:511`), read by `SegmentPart.renderInternal` (`:741`) through the
+shared `knob()` fallback helper (`:604`) and painted by `paintFillShape`/`stripe`/`dot` (`:555,582,595`)
+inside a `canvas.withClip` of the segment rect. No `api/**` type moved; the widget's public surface is
+unchanged (no new public method), so the topic file's signature rows only needed anchor repair.
+
+Anchor sweep after the edit (the new region shifted every line below `:500`):
+`InfoBarWidget.java` factory/record anchors `121,131,136,157,401` → `130,140,145,166,410`; the pitfall
+bullet's supplier anchor `126` → `135`. The InfoBar row now also states the fill-shape knobs, cited at
+`130,140,145,166,410,505,508,511` (verified against source; `Segment.value()` is at `:184`).
+
+Byte budget: adding that clause needed room, so two sentences were removed from the Mental-model paragraph —
+the `Supplier`-re-read sentence and the "rendering prefers the resolved `visualContext()`" sentence. Neither
+fact leaves the file: the first is pitfall bullet 2 (`InfoBarWidget.java:135`) and the second pitfall bullet 3
+(`ButtonWidget.java:212`; `ToggleWidget.java:135`), both with anchors. Net: 8185 → 8106 bytes.
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 15 topic files, 0 failures, 0 warnings; `wc -c`
+8106 ≤ 8192. Nimbus side (13 theme sheets + their `--pattern` rules) is not part of this KB's fact contract.
+
+## Addendum — 2026-10-02 (InfoBarWidget fill weight + edge knobs)
+
+Source change: three more theme-declared fill-shape knobs on the same widget, read off the segment's
+own resolved style exactly like the first three — `--fill-weight` (`StyleVar.number` at
+`InfoBarWidget.java:516`), `--fill-edge-w` (`StyleVar.integer` at `:519`) and `--fill-edge-ink`
+(`StyleVar.color` at `:522`). `SegmentPart.resolveBounds()` (`:759`) shrinks the band the owner hands
+over to `max(1, round(height × weight))`, weight clamped to `[0,1]`, and re-centres it while x and
+width stay put; `SegmentPart.renderInternal` (`:782`) paints the `--fill-edge-w` px block (clamped to
+`[0,64]` and to the segment's own width) flush to the segment's leading edge, after the pattern/bevel
+overlay and inside the same `withClip`. A weight of `1` / an edge width of `0` returns the owner's
+band and skips the block, so a bare widget is byte-identical to before. No `api/**` type moved and the
+public surface gained no method.
+
+Gate-side repair in the same edit (needed to make `./gradlew check` exit 0): the four `FillPattern`
+constants were SHOUTY_SNAKE_CASE, which the project's own `ConstantNaming` PMD rule (A-01 in
+`cloudpmd`) rejects; they are now `none`/`stripes`/`hatch`/`dots`, matching the house style
+(`IconRenderMode.flat`, `TextAlign.left`, `Direction.leftToRight`). `FillPattern.of` still compares
+`equalsIgnoreCase`, so the css idents and every theme sheet are unaffected.
+
+Anchor sweep after this edit (every line below `:500` moved again, and the `FillPattern` javadoc lost
+a line): the InfoBar row's factory/record anchors `130,140,145,166,410` → `132,142,147,168,412`; the
+fill-shape anchors `505,508,511` → `507,510,513`, and the row also cites the three new vars at
+`516,519,522`; pitfall bullet 2's supplier anchor `135` → `137`.
+
+Byte budget: 8106 → 8180 (≤8192, 12 B headroom). The added knob clause was paid for by dropping the
+row's `supplier re-read per render` clause and `laid` from `laid over the fill in`; the supplier fact
+does not leave the file — pitfall bullet 2 still carries it with its own anchor.
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 15 topic files, 0 failures, 0 warnings;
+`wc -c` 8180 ≤ 8192; `./gradlew check` BUILD SUCCESSFUL (Spotless, pmdMain, NullAway, samples).
+
+## Addendum — 2026-10-02 (InfoBarWidget frame/wash/rule knobs; weight + edge removed)
+
+Source change: the three candidate fill-shape knobs added earlier today were dropped —
+`--fill-weight` (its `SegmentPart.resolveBounds()` shrink/re-centre path), `--fill-edge-w` and
+`--fill-edge-ink` (their leading-edge block, `maxFillEdgeWidth`, and the `defaultFillWeight` /
+`defaultFillEdgeWidth` / `defaultFillEdgeInk` constants) are gone; `SegmentPart.resolveBounds()`
+is back to `owner.boundsOf(this)` (`InfoBarWidget.java:787`). Three review knobs replace them,
+all read off the resolved style through the same `knob()` helper: `--frame-thickness`
+(`StyleVar.integer` at `:527`, clamped `[0,3]`, feeding `effectiveFrameThickness()` at `:685` and
+therefore the instance `contentBounds()` and the `FramePart` texture supplier), `--fill-wash`
+(`StyleVar.texture` at `:518`, painted after the themed background and before the bevel/pattern
+overlay, across `contentBounds.x + width − segment.x`), and `--fill-rule` / `--fill-rule-ink`
+(`StyleVar.ident` at `:521` / `StyleVar.color` at `:524`; `under|through`, unknown → `none`; one
+row under or through the segment rect, after the overlay). A zero-width segment still paints its
+wash (`SegmentPart.renderInternal`, `:800`; `paintWash` at `:831`). No `api/**` type moved and the
+public surface gained no method; a bare widget is byte-identical, since all three knobs fall back
+when undeclared.
+
+Anchor sweep: the class-javadoc paragraph grew by 2 lines and the knob region is 28 lines where
+the old one was 29, so `record Segment`/`segmentBounds` and the StyleVar block all moved. The
+InfoBar row now cites `134,144,149,170,414,509,512,515,518,521,524,527`; the former
+`132,142,147,168,412,507,510,513,516,519,522` are superseded. Pitfall bullet 2's supplier anchor
+was already stale at the old `137` (a blank line) and is re-pointed to `of(DoubleSupplier)` at
+`:139`.
+
+Byte budget: 8180 → **8184** (≤8192, 8 B headroom); the row's knob clause was recomposed rather
+than grown (weight/edge facts out, wash/rule/frame facts in).
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 15 topic files, 0 failures, 0 warnings;
+`wc -c` 8184 ≤ 8192.
