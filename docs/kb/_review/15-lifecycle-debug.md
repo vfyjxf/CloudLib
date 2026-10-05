@@ -316,3 +316,53 @@ is the common pattern (08: 17/19 unanchored), so it is flagged to the coordinato
 **Verdict: rewrite-faithful.** Parity complete, fact contract fully covered (one fact-sheet clause
 corrected toward source), style genuinely recomposed, 1 signature elision fixed. Gate state:
 `kb_check.py` PASS — 15 topic files, 0 failures, 0 warnings; `wc -c` 8182 ≤ 8192.
+
+## Addendum — 2026-10-06 — DevTools dark redesign (commits e524a97 + 301e08b)
+
+History above is left as written. This addendum records the anchor/fact realignment after the DevTools
+overlay was rebuilt on the v2 dark-theme tokens and the new vector icon set.
+
+**What moved (source side).** `DevToolsWindow.java` was rewritten (324 insertions, 146 deletions): the window chrome
+is now `canvas.roundedRect` + shadow + hairline (`DebugTheme.radiusWindow`) instead of the `Textures.frame`
+nine-slice; the toolbar is 28 px with a "DevTools" wordmark and six semantically grouped tools
+(`[pick|highlight] [refresh] [dock] [zoom|scale]`) plus overflow/close; the Dock/Scale/Zoom/Overflow
+popups are rounded cards that clamp inside the window bounds; the splitter draws the `DevIcons.grip`
+glyph. `DockLayout` dropped its dead `minimized`/`setMinimized`/`canvasInsets`/`isResizing`/
+`hitResizeHandle` members — the panel geometry (floating 260 × 80 %, right edge, dock modes) is
+unchanged. `WidgetTreeView` switched the expand arrows to `DevIcons.chevronDown/Right` at 8 px.
+`WidgetDetailsView` gained the `SummaryCard`, the `FilterRow` (search glyph + transparent field) and
+rounded `Card` groups; its layout contract (deferred rebuild, 20-tick re-check, categoryRank, filter,
+layout-category skip) is unchanged. `DevToolsTextures.java` and all twelve
+`assets/cloudlib/textures/gui/devtools/*.png` were deleted; `DevIcons.java` (14-grid, 1.5 px stroke,
+single tint, 13 of 14 glyphs batchable) is now the only icon source, and `DebugTheme.java` was retuned
+to the dark token set (legacy names kept at new values, 10 dead constants removed).
+
+**Anchors corrected (1 row: 4 cited positions retargeted — 2 of them expanded — plus 2 new cites).** Row "DevTools window/tree/details":
+`DevToolsWindow.java:29` → `:28` (class) and the constructor block `74-92` → `89-142`;
+`WidgetTreeView.java:146-156` (the old `tick`) → `98-107` (rebuildRows) + `154-164` (tick);
+`WidgetDetailsView.java:119-189` → `144-214` (scheduleRebuild … rebuild) and `229-237` → `268-277`
+(tick); the row now also cites `DevIcons.java:34,60` and `DebugTheme.java:20`. Every new anchor was
+opened at the cited line. Facts were rewritten, not dropped: the tree-rebuild / 20-tick / details-filter
+contract text is unchanged.
+
+**Fact that did not exist to correct.** The old KB never recorded the 12×12 PNG icons or
+`DevToolsTextures` (grepped: no `PNG`, `DevToolsTextures`, `12×12`, `IconButton`, `Splitter` or
+`DockLayout` anywhere under `docs/kb/`), so there was no stale "icons are PNGs" sentence to rewrite;
+the vector source is stated for the first time in the row above. The `HighlightRenderer.java:29-65`
+anchor and its "box model in screen space … skips foreign/unmounted widgets" description were re-read
+against the file and are still exact, so that row was left alone.
+
+**Byte budget.** Merging the three repeated `InspectionInfoCollector.java:` prefixes into one anchor
+list (`:20-28,34-81,87-101`, same three ranges) freed the room for the longer DevTools row.
+`15-lifecycle-debug.md` is 8171 bytes (was 8182); nothing was moved out of the topic.
+
+**Gates.** `python3 docs/kb/tools/kb_check.py` → PASS, 18 topic files, 0 failures, 0 warnings.
+`python3 docs/kb-uitest/tools/kb_check.py` → PASS, 8 topic files, 0 failures, 0 warnings (unchanged).
+
+**Not touched (verified still accurate).** `docs/kb-uitest/08-agent-debug-tools.md:53` — the picker's
+DevTools-panel strip is still ~260 px wide by 80 % tall at the right edge (`DebugTheme.defaultWidth`,
+`DockLayout.initWindowBounds`), its clicks are still swallowed by `window.isOverPanel` in
+`DebugOverlayImpl` (lines 294-357), floating mode still returns `Insets.zero` from
+`DevToolsWindow.contentInsets()`, and `PickerServiceImpl.java:122` still arms the overlay the same way
+(open if closed, highlight on, `setInspectMode(true)`). Geometry and inspect semantics are unchanged,
+so that topic was left unmodified per instruction.
