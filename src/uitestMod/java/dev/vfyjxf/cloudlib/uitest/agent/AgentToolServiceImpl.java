@@ -1,0 +1,493 @@
+package dev.vfyjxf.cloudlib.uitest.agent;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
+import dev.vfyjxf.cloudlib.api.ui.base.Scene;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
+import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.host.ScreenSceneHost;
+import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
+import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
+import dev.vfyjxf.cloudlib.uitest.api.Scenes;
+import dev.vfyjxf.cloudlib.uitest.capture.TreeSnapshotsImpl;
+import dev.vfyjxf.taffy.geometry.FloatRect;
+import dev.vfyjxf.taffy.tree.Layout;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import org.jspecify.annotations.Nullable;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * The real {@link AgentToolService}: scenes, tree dumps and element inspection read straight from
+ * the live {@link Scene} registry, with the screenshot/picker/uitest halves delegated to their
+ * seams in {@link AgentServices}.
+ *
+ * <p><b>Scene snapshot.</b> {@link #scenes()} takes a snapshot of {@link Scene#liveScenes()} and
+ * publishes it, with a version that only moves when the set of live scenes actually changes. A
+ * {@code sceneIndex} names a slot in that snapshot, so a caller reads {@code /scenes}, then resolves
+ * one index across {@link #uiTree} and {@link #uiInspect} without re-reading the list. A call that
+ * finds no such slot — the list shrank, or nothing was ever snapshotted — answers
+ * {@link AgentErrors#staleScene} instead of guessing, and so does a slot whose {@link Scene#root()}
+ * is no longer the widget it was snapshotted with.
+ *
+ * <p><b>Tree shape.</b> {@code type}, {@code key}, {@code route}, {@code categories}, and, for a
+ * composite, {@code children} — exactly the nodes {@link TreeSnapshotsImpl#serialize(Scene)} writes
+ * for the harness baselines. An unfiltered dump is that serializer's document parsed back, so the
+ * tree a UI test asserts and the tree an agent reads cannot drift apart; the depth/prefix-limited
+ * dump is walked here because the serializer takes no such parameter, and a unit test pins the two
+ * shapes equal. A composite cut off by {@code maxDepth} is emitted without a {@code children}
+ * member rather than with an empty one, so "no children" and "not expanded" stay distinguishable.
+ *
+ * <p><b>Routes</b> are absolute scene-root routes ({@link AgentRoutes}) in both the tree and the
+ * inspect dump, so a route printed by {@link #uiTree} is directly usable with {@link #uiInspect}.
+ *
+ * <p><b>Threading.</b> Per the interface, every method runs on the client thread. The two
+ * Minecraft reads — the client itself and its current screen — sit behind the {@link #client}
+ * supplier, so unit tests drive the whole service without a game.
+ */
+public final class AgentToolServiceImpl implements AgentToolService {
+
+    /**
+     * The harness serializer behind the unfiltered tree dump. Only {@link
+     * TreeSnapshotsImpl#serialize(Scene)} is used, which never touches the golden directory — the
+     * path here is a placeholder for that unused field.
+     */
+    private static final TreeSnapshotsImpl treeSnapshots = new TreeSnapshotsImpl(Path.of("."));
+
+    private final Supplier<List<Scene>> liveScenes;
+    private final Supplier<@Nullable Minecraft> client;
+
+    private volatile Snapshot snapshot = Snapshot.empty;
+
+    /** The production composition: the live-scene registry and the real client. */
+    public AgentToolServiceImpl() {
+        this(() -> List.copyOf(Scene.liveScenes()), AgentToolServiceImpl::minecraft);
+    }
+
+    /** The unit-test composition: a fixed scene list and a client that is allowed to be null. */
+    AgentToolServiceImpl(Supplier<List<Scene>> liveScenes, Supplier<@Nullable Minecraft> client) {
+        this.liveScenes = Objects.requireNonNull(liveScenes, "liveScenes");
+        this.client = Objects.requireNonNull(client, "client");
+    }
+
+    /** The running client, or {@code null} outside a game — the one Minecraft read of the service. */
+    private static @Nullable Minecraft minecraft() {
+        return Minecraft.getInstance();
+    }
+
+    @Override
+    public AgentResult health() {
+        Minecraft minecraft = client.get();
+        JsonObject data = new JsonObject();
+        data.addProperty("gameState", gameState(minecraft));
+        data.addProperty("currentScreen", currentScreenClass(minecraft));
+        data.addProperty("fps", minecraft == null ? 0 : minecraft.getFps());
+        long startedAt = AgentServerState.startedAtMs();
+        data.addProperty("uptimeMs", startedAt < 0 ? 0L : System.currentTimeMillis() - startedAt);
+        JsonObject server = new JsonObject();
+        server.addProperty("port", AgentServerState.boundPort());
+        data.add("server", server);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult scenes() {
+        Snapshot current = refresh();
+        JsonArray scenes = new JsonArray();
+        for (int index = 0; index < current.scenes().size(); index++) {
+            scenes.add(sceneJson(index, current.scenes().get(index)));
+        }
+        JsonObject data = new JsonObject();
+        data.addProperty("liveScenesVersion", current.version());
+        data.add("scenes", scenes);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix) {
+        if (maxDepth != null && maxDepth < 0) {
+            return AgentResult.error(AgentErrors.badRequest, "maxDepth must not be negative: " + maxDepth);
+        }
+        Snapshot current = snapshot;
+        Scene scene = sceneAt(current, sceneIndex);
+        if (scene == null) {
+            return AgentResult.error(
+                AgentErrors.staleScene,
+                "scene " + sceneIndex + " is not in the current liveScenes snapshot; call /scenes again"
+            );
+        }
+
+        JsonObject root;
+        if (maxDepth == null && routePrefix == null) {
+            root = JsonParser.parseString(treeSnapshots.serialize(scene)).getAsJsonObject().getAsJsonObject("root");
+        } else {
+            Widget subtreeRoot;
+            if (routePrefix == null) {
+                subtreeRoot = scene.root();
+            } else {
+                Widget resolved = AgentRoutes.resolve(scene, routePrefix);
+                if (resolved == null) {
+                    return AgentResult.error(AgentErrors.routeNotFound, "no widget at route " + routePrefix);
+                }
+                subtreeRoot = resolved;
+            }
+            String subtreeRoute = AgentRoutes.routeOf(scene, subtreeRoot);
+            if (subtreeRoute == null) {
+                return AgentResult.error(
+                    AgentErrors.internal,
+                    "widget at route " + routePrefix + " is not reachable from the scene root"
+                );
+            }
+            root = nodeJson(subtreeRoot, subtreeRoute, 0, maxDepth);
+        }
+
+        JsonObject data = new JsonObject();
+        data.addProperty("schema", TreeSnapshotsImpl.schema);
+        data.addProperty("scene", sceneIndex);
+        data.addProperty("liveScenesVersion", current.version());
+        data.addProperty("kind", kindOf(scene));
+        data.addProperty("screenClass", hostedScreenClass(scene));
+        data.addProperty("rootType", scene.root().inspectionTypeName());
+        data.addProperty("widgetCount", countWidgets(scene.root()));
+        data.addProperty("nodeCount", countNodes(root));
+        data.addProperty("maxDepth", maxDepth);
+        data.addProperty("routePrefix", routePrefix);
+        data.add("root", root);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult uiInspect(int sceneIndex, String route) {
+        Snapshot current = snapshot;
+        Scene scene = sceneAt(current, sceneIndex);
+        if (scene == null) {
+            return AgentResult.error(
+                AgentErrors.staleScene,
+                "scene " + sceneIndex + " is not in the current liveScenes snapshot; call /scenes again"
+            );
+        }
+        Widget widget = AgentRoutes.resolve(scene, route);
+        if (widget == null) {
+            return AgentResult.error(AgentErrors.routeNotFound, "no widget at route " + route);
+        }
+        String resolvedRoute = AgentRoutes.routeOf(scene, widget);
+        if (resolvedRoute == null) {
+            return AgentResult
+                    .error(AgentErrors.internal, "route " + route + " resolves to a widget outside the scene");
+        }
+
+        JsonObject data = new JsonObject();
+        data.addProperty("route", resolvedRoute);
+        data.addProperty("type", widget.inspectionTypeName());
+        data.add("key", keyJson(widget.key()));
+        data.add("categories", categoriesJson(widget));
+        data.add("geometry", geometryJson(widget));
+        data.add("layout", layoutJson(scene, widget));
+        data.add("state", stateJson(widget));
+        Widget parent = widget.parent();
+        @Nullable
+        String parentRoute = parent == null ? null : AgentRoutes.routeOf(scene, parent);
+        data.addProperty("parentRoute", parentRoute);
+        data.add("childRoutes", childRoutesJson(scene, widget));
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult uiScreenshot(
+        @Nullable Integer sceneIndex,
+        @Nullable String route,
+        int pad,
+        @Nullable String format
+    ) {
+        return AgentServices.screenshots().screenshot(sceneIndex, route, pad, format);
+    }
+
+    @Override
+    public AgentResult pickerStart() {
+        return AgentServices.picker().start();
+    }
+
+    @Override
+    public AgentResult pickerCancel() {
+        return AgentServices.picker().cancel();
+    }
+
+    @Override
+    public AgentResult pickerStatus() {
+        return AgentServices.picker().status();
+    }
+
+    @Override
+    public AgentResult uitestRun(String selection) {
+        return AgentServices.uitest().run(selection);
+    }
+
+    @Override
+    public AgentResult uitestReport() {
+        return AgentServices.uitest().report();
+    }
+
+    // region scene snapshot
+
+    private Snapshot refresh() {
+        List<Scene> live = List.copyOf(liveScenes.get());
+        Snapshot previous = snapshot;
+        boolean unchanged = sameScenes(previous.scenes(), live);
+        Snapshot current = new Snapshot(unchanged ? previous.version() : previous.version() + 1, live, rootsOf(live));
+        snapshot = current;
+        return current;
+    }
+
+    private static @Nullable Scene sceneAt(Snapshot snapshot, int sceneIndex) {
+        List<Scene> scenes = snapshot.scenes();
+        if (sceneIndex < 0 || sceneIndex >= scenes.size()) {
+            return null;
+        }
+        Scene scene = scenes.get(sceneIndex);
+        return snapshot.roots().get(sceneIndex) == scene.root() ? scene : null;
+    }
+
+    private static boolean sameScenes(List<Scene> previous, List<Scene> current) {
+        if (previous.size() != current.size()) {
+            return false;
+        }
+        for (int index = 0; index < previous.size(); index++) {
+            if (previous.get(index) != current.get(index)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<Widget> rootsOf(List<Scene> scenes) {
+        List<Widget> roots = new ArrayList<>(scenes.size());
+        for (Scene scene : scenes) {
+            roots.add(scene.root());
+        }
+        return roots;
+    }
+
+    private JsonObject sceneJson(int index, Scene scene) {
+        JsonObject json = new JsonObject();
+        json.addProperty("index", index);
+        json.addProperty("kind", kindOf(scene));
+        json.addProperty("screenClass", hostedScreenClass(scene));
+        json.addProperty("rootType", scene.root().inspectionTypeName());
+        json.addProperty("widgetCount", countWidgets(scene.root()));
+        return json;
+    }
+
+    /**
+     * Whether the scene is the current screen's overlay scene. Deferring to
+     * {@link Scenes#overlaySceneOf(Screen)} keeps the classification identical to the one the
+     * harness uses to find a scene behind a screen; a null screen simply yields no overlay.
+     */
+    private String kindOf(Scene scene) {
+        Minecraft minecraft = client.get();
+        Screen screen = minecraft == null ? null : minecraft.screen;
+        return scene == Scenes.overlaySceneOf(screen) ? "overlay" : "screen";
+    }
+
+    private static @Nullable String hostedScreenClass(Scene scene) {
+        try {
+            SceneHost host = scene.context().host();
+            if (host instanceof ScreenSceneHost screenHost) {
+                return screenHost.screen().getClass().getName();
+            }
+        } catch (RuntimeException ignored) {
+            // not mounted, or hosted by something that is not a screen
+        }
+        return null;
+    }
+
+    private static int countWidgets(Widget widget) {
+        int count = 1;
+        if (widget instanceof CompositeWidget<?> composite) {
+            List<? extends Widget> children = composite.children();
+            for (Widget child : children) {
+                count += countWidgets(child);
+            }
+        }
+        return count;
+    }
+
+    // endregion
+
+    // region tree nodes
+
+    private static JsonObject nodeJson(Widget widget, String route, int depth, @Nullable Integer maxDepth) {
+        JsonObject node = new JsonObject();
+        node.addProperty("type", widget.inspectionTypeName());
+        node.add("key", keyJson(widget.key()));
+        node.addProperty("route", route);
+        node.add("categories", categoriesJson(widget));
+        if (widget instanceof CompositeWidget<?> composite && (maxDepth == null || depth < maxDepth)) {
+            List<? extends Widget> children = composite.children();
+            JsonArray childArray = new JsonArray();
+            Map<String, Integer> occurrences = new LinkedHashMap<>();
+            for (int index = 0; index < children.size(); index++) {
+                Widget child = children.get(index);
+                childArray.add(
+                    nodeJson(child, route + "/" + childSegment(child, index, occurrences), depth + 1, maxDepth)
+                );
+            }
+            node.add("children", childArray);
+        }
+        return node;
+    }
+
+    private static String childSegment(Widget child, int index, Map<String, Integer> occurrences) {
+        Object key = child.key();
+        String base = key != null ? String.valueOf(key) : child.inspectionTypeName() + "#" + index;
+        Integer seen = occurrences.merge(base, 1, Integer::sum);
+        return seen == 1 ? base : base + "~" + (seen - 1);
+    }
+
+    private static JsonElement keyJson(@Nullable Object key) {
+        return key == null ? JsonNull.INSTANCE : new JsonPrimitive(String.valueOf(key));
+    }
+
+    private static JsonObject categoriesJson(Widget widget) {
+        InspectionInfoCollector collector = InspectionInfoCollector.from(widget);
+        Map<String, JsonObject> byCategory = new LinkedHashMap<>();
+        for (InspectionProperty property : collector.getAll()) {
+            byCategory.computeIfAbsent(property.category(), category -> new JsonObject())
+                    .addProperty(property.name(), property.value());
+        }
+        JsonObject categories = new JsonObject();
+        for (Map.Entry<String, JsonObject> entry : byCategory.entrySet()) {
+            categories.add(entry.getKey(), entry.getValue());
+        }
+        return categories;
+    }
+
+    private static int countNodes(JsonObject node) {
+        int count = 1;
+        JsonElement children = node.get("children");
+        if (children instanceof JsonArray childArray) {
+            for (JsonElement child : childArray) {
+                if (child instanceof JsonObject childObject) {
+                    count += countNodes(childObject);
+                }
+            }
+        }
+        return count;
+    }
+
+    // endregion
+
+    // region inspect details
+
+    private static JsonObject geometryJson(Widget widget) {
+        Rect bounds = widget.absoluteBounds();
+        JsonObject absolute = new JsonObject();
+        absolute.addProperty("x", bounds.x());
+        absolute.addProperty("y", bounds.y());
+        absolute.addProperty("width", bounds.width());
+        absolute.addProperty("height", bounds.height());
+
+        JsonObject geometry = new JsonObject();
+        geometry.add("absoluteBounds", absolute);
+        geometry.addProperty("visible", widget.visible());
+        geometry.addProperty("interactive", widget.interactive());
+        return geometry;
+    }
+
+    /**
+     * The taffy box model of {@code widget}, read exactly the way
+     * {@code HighlightRenderer} reads it: the scene's layout tree, the widget's own node id, and
+     * the node's margin/border/padding rectangles, falling back to zero when the node is gone.
+     */
+    private static JsonObject layoutJson(Scene scene, Widget widget) {
+        FloatRect margin = FloatRect.ZERO;
+        FloatRect border = FloatRect.ZERO;
+        FloatRect padding = FloatRect.ZERO;
+        try {
+            Layout layout = scene.layoutTree().getLayout(widget.nodeId());
+            if (layout != null) {
+                if (layout.margin() != null) margin = layout.margin();
+                if (layout.border() != null) border = layout.border();
+                if (layout.padding() != null) padding = layout.padding();
+            }
+        } catch (RuntimeException ignored) {
+            // the widget's layout node is gone — report zeros rather than fail the dump
+        }
+        JsonObject json = new JsonObject();
+        json.add("margin", rectJson(margin));
+        json.add("border", rectJson(border));
+        json.add("padding", rectJson(padding));
+        return json;
+    }
+
+    private static JsonObject rectJson(FloatRect rect) {
+        JsonObject json = new JsonObject();
+        json.addProperty("left", rect.left);
+        json.addProperty("top", rect.top);
+        json.addProperty("right", rect.right);
+        json.addProperty("bottom", rect.bottom);
+        return json;
+    }
+
+    private static JsonObject stateJson(Widget widget) {
+        JsonObject state = new JsonObject();
+        state.addProperty("focused", widget.focused());
+        state.addProperty("hovered", widget.hovered());
+        state.addProperty("focusable", widget.focusable());
+        state.addProperty("dragging", widget.dragging());
+        return state;
+    }
+
+    private static JsonArray childRoutesJson(Scene scene, Widget widget) {
+        JsonArray routes = new JsonArray();
+        if (widget instanceof CompositeWidget<?> composite) {
+            List<? extends Widget> children = composite.children();
+            for (Widget child : children) {
+                @Nullable
+                String route = AgentRoutes.routeOf(scene, child);
+                if (route != null) {
+                    routes.add(route);
+                }
+            }
+        }
+        return routes;
+    }
+
+    // endregion
+
+    // region health helpers
+
+    private static String gameState(@Nullable Minecraft minecraft) {
+        if (minecraft == null) {
+            return "OFFLINE";
+        }
+        return minecraft.level == null ? "MENU" : "IN_GAME";
+    }
+
+    private static @Nullable String currentScreenClass(@Nullable Minecraft minecraft) {
+        if (minecraft == null || minecraft.screen == null) {
+            return null;
+        }
+        return minecraft.screen.getClass().getName();
+    }
+
+    // endregion
+
+    /** One published {@link Scene#liveScenes()} snapshot and the version later calls resolve against. */
+    private record Snapshot(long version, List<Scene> scenes, List<Widget> roots) {
+
+        private static final Snapshot empty = new Snapshot(0, List.of(), List.of());
+    }
+}

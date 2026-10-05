@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
  * <p><b>Scene references.</b> A {@code sceneIndex} is an index into the snapshot of
  * {@link dev.vfyjxf.cloudlib.api.ui.base.Scene#liveScenes()} returned by {@link #scenes()}. That
  * snapshot can age, so a call that no longer finds the scene it expects returns
- * {@link AgentErrors#STALE_SCENE} and the caller re-reads {@link #scenes()}.
+ * {@link AgentErrors#staleScene} and the caller re-reads {@link #scenes()}.
  *
  * <p><b>Routes.</b> A {@code route} uses the syntax of
  * {@link dev.vfyjxf.cloudlib.uitest.capture.TreeSnapshotsImpl}: the root is {@code ""}, a child
@@ -37,8 +37,8 @@ public interface AgentToolService {
      * @param sceneIndex index into the {@link #scenes()} snapshot
      * @param maxDepth levels to include, or {@code null} for the whole tree
      * @param routePrefix only the subtree under this route, or {@code null} for the whole tree
-     * @return the tree, or {@link AgentErrors#STALE_SCENE} when the index is stale and
-     *     {@link AgentErrors#ROUTE_NOT_FOUND} when the prefix names no widget
+     * @return the tree, or {@link AgentErrors#staleScene} when the index is stale and
+     *     {@link AgentErrors#routeNotFound} when the prefix names no widget
      */
     AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix);
 
@@ -48,7 +48,7 @@ public interface AgentToolService {
      *
      * @param sceneIndex index into the {@link #scenes()} snapshot
      * @param route a route within that scene
-     * @return the dump, or {@link AgentErrors#STALE_SCENE}/{@link AgentErrors#ROUTE_NOT_FOUND}
+     * @return the dump, or {@link AgentErrors#staleScene}/{@link AgentErrors#routeNotFound}
      */
     AgentResult uiInspect(int sceneIndex, String route);
 
@@ -63,8 +63,7 @@ public interface AgentToolService {
      *     inline the bytes, or {@code null} for the default {@code "path"}
      * @return the screenshot's path or bytes with its size, or a route/scene error
      */
-    AgentResult uiScreenshot(
-            @Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format);
+    AgentResult uiScreenshot(@Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format);
 
     /** Arms the in-game picker: every live scene highlights on hover and the next click selects. */
     AgentResult pickerStart();

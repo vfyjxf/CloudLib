@@ -121,17 +121,18 @@ class AgentRoutesTest {
         scene.stabilize();
 
         return new Fixture(
-                scene,
-                root,
-                alpha,
-                unkeyed,
-                group,
-                inner,
-                groupChild,
-                dup1,
-                dup2,
-                dup3,
-                List.of(root, alpha, unkeyed, group, inner, groupChild, dup1, dup2, dup3));
+            scene,
+            root,
+            alpha,
+            unkeyed,
+            group,
+            inner,
+            groupChild,
+            dup1,
+            dup2,
+            dup3,
+            List.of(root, alpha, unkeyed, group, inner, groupChild, dup1, dup2, dup3)
+        );
     }
 
     private static SceneHost testSceneHost() {
@@ -155,15 +156,16 @@ class AgentRoutesTest {
     }
 
     private record Fixture(
-            Scene scene,
-            WidgetGroup<Widget> root,
-            Widget alpha,
-            Widget unkeyed,
-            WidgetGroup<Widget> group,
-            Widget inner,
-            Widget groupChild,
-            Widget dup1,
-            Widget dup2,
-            Widget dup3,
-            List<Widget> all) {}
+        Scene scene,
+        WidgetGroup<Widget> root,
+        Widget alpha,
+        Widget unkeyed,
+        WidgetGroup<Widget> group,
+        Widget inner,
+        Widget groupChild,
+        Widget dup1,
+        Widget dup2,
+        Widget dup3,
+        List<Widget> all
+    ) {}
 }

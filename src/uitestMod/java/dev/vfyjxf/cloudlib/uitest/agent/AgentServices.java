@@ -1,47 +1,49 @@
 package dev.vfyjxf.cloudlib.uitest.agent;
 
-import java.util.ServiceLoader;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ServiceLoader;
 
 /**
  * Lookup of the agent tooling's pluggable implementations. Every seam is discovered through
  * {@link ServiceLoader} from {@code META-INF/services} entries contributed under
  * {@code src/uitestMod/resources} — present in the cloudlibuitest dev mod, invisible to unit
  * tests, which construct implementations directly. A seam with no registered implementation
- * answers every call with {@link AgentErrors#INTERNAL}, so the HTTP surface stays complete while
+ * answers every call with {@link AgentErrors#internal}, so the HTTP surface stays complete while
  * pieces are still landing.
  */
 public final class AgentServices {
 
-    private static final String NOT_REGISTERED =
-            "no implementation registered — the cloudlibuitest dev mod is not loaded";
+    private static final String notRegistered = "no implementation registered — the cloudlibuitest dev mod is not loaded";
 
-    private static final AgentToolService TOOLS = loadFirst(AgentToolService.class, new UnavailableTools());
-    private static final ScreenshotService SCREENSHOTS =
-            loadFirst(ScreenshotService.class, new UnavailableScreenshots());
-    private static final PickerService PICKER = loadFirst(PickerService.class, new UnavailablePicker());
-    private static final UitestService UITEST = loadFirst(UitestService.class, new UnavailableUitest());
+    private static final AgentToolService tools = loadFirst(AgentToolService.class, new UnavailableTools());
+    private static final ScreenshotService screenshots = loadFirst(
+        ScreenshotService.class,
+        new UnavailableScreenshots()
+    );
+    private static final PickerService picker = loadFirst(PickerService.class, new UnavailablePicker());
+    private static final UitestService uitest = loadFirst(UitestService.class, new UnavailableUitest());
 
     private AgentServices() {}
 
     /** The agent tool service serving the HTTP surface. */
     public static AgentToolService tools() {
-        return TOOLS;
+        return tools;
     }
 
     /** The screenshot seam. */
     public static ScreenshotService screenshots() {
-        return SCREENSHOTS;
+        return screenshots;
     }
 
     /** The picker seam. */
     public static PickerService picker() {
-        return PICKER;
+        return picker;
     }
 
     /** The uitest bridge seam. */
     public static UitestService uitest() {
-        return UITEST;
+        return uitest;
     }
 
     private static <T> T loadFirst(Class<T> type, T fallback) {
@@ -71,7 +73,11 @@ public final class AgentServices {
 
         @Override
         public AgentResult uiScreenshot(
-                @Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format) {
+            @Nullable Integer sceneIndex,
+            @Nullable String route,
+            int pad,
+            @Nullable String format
+        ) {
             return unavailable();
         }
 
@@ -104,7 +110,11 @@ public final class AgentServices {
     private static final class UnavailableScreenshots implements ScreenshotService {
         @Override
         public AgentResult screenshot(
-                @Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format) {
+            @Nullable Integer sceneIndex,
+            @Nullable String route,
+            int pad,
+            @Nullable String format
+        ) {
             return unavailable();
         }
     }
@@ -139,6 +149,6 @@ public final class AgentServices {
     }
 
     private static AgentResult unavailable() {
-        return AgentResult.error(AgentErrors.INTERNAL, NOT_REGISTERED);
+        return AgentResult.error(AgentErrors.internal, notRegistered);
     }
 }

@@ -9,22 +9,22 @@ package dev.vfyjxf.cloudlib.uitest.agent;
 public final class AgentErrors {
 
     /** The request was malformed, or a required parameter was missing. */
-    public static final String BAD_REQUEST = "BAD_REQUEST";
+    public static final String badRequest = "BAD_REQUEST";
 
     /** The scene reference no longer matches the live-scene snapshot it was read from. */
-    public static final String STALE_SCENE = "STALE_SCENE";
+    public static final String staleScene = "STALE_SCENE";
 
     /** The route did not resolve to a widget in the scene. */
-    public static final String ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND";
+    public static final String routeNotFound = "ROUTE_NOT_FOUND";
 
     /** The requested resource (server, uitest run, picker) is not running. */
-    public static final String NOT_RUNNING = "NOT_RUNNING";
+    public static final String notRunning = "NOT_RUNNING";
 
     /** The work outlived its deadline on the client thread. */
-    public static final String TIMEOUT = "TIMEOUT";
+    public static final String timeout = "TIMEOUT";
 
     /** Anything unexpected; the message carries the failure's own text. */
-    public static final String INTERNAL = "INTERNAL";
+    public static final String internal = "INTERNAL";
 
     private AgentErrors() {}
 }
