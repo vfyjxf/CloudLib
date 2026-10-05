@@ -9,6 +9,8 @@ import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.ui.widget.ButtonWidget;
@@ -92,6 +94,10 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         this.dockLayout = new DockLayout(host.width(), host.height());
 
         useStyle(UIStyle.of(UIStyles.sizeFull()));
+        // The overlay root carries a stylesheet class so a theme can target the
+        // inspector — the --devtools-* tokens resolve on this node and inherit
+        // to every panel, card and menu below it.
+        addStyleClass("devtools");
 
         treeView = new WidgetTreeView(overlay);
         detailsView = new WidgetDetailsView(overlay);
@@ -535,8 +541,19 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     // region inner widgets
 
     /**
-     * Vector-icon tool button: a rounded chip that fills on hover, a soft accent
-     * chip while toggled, and tints its {@link DevIcons} glyph to match.
+     * Reads a {@link DebugTheme} colour token through its lens. Every lens carries
+     * the dark board as its fallback, so an undeclared {@code --devtools-*} still
+     * paints; the null check only unbinds the nullable result of
+     * {@code style().var(lens)}.
+     */
+    private static int ink(StyleContext style, StyleVar<Integer> lens) {
+        Integer value = style.var(lens);
+        return value == null ? 0 : value;
+    }
+
+    /**
+     * Vector-icon tool button: a chip that fills on hover, a soft accent chip
+     * while toggled, and tints its {@link DevIcons} glyph to match.
      */
     private final class IconButton extends Widget {
 
@@ -578,13 +595,15 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
             if (toggledState) {
-                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.accentSoft);
+                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.accentSoftVar));
             } else if (hovered) {
-                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.hoverFill);
+                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.hoverVar));
             }
             int color = toggledState
-                    ? DebugTheme.iconActive
-                    : hovered ? (destructive ? DebugTheme.iconCloseHover : DebugTheme.iconHover) : DebugTheme.icon;
+                    ? ink(style(), DebugTheme.textVar)
+                    : hovered
+                            ? ink(style(), destructive ? DebugTheme.closeHoverVar : DebugTheme.textVar)
+                            : ink(style(), DebugTheme.textDimVar);
             int iconOffset = (w - DebugTheme.devIconSize) / 2;
             int iconY = (h - DebugTheme.devIconSize) / 2;
             DevIcons.draw(icon, canvas, iconOffset, iconY, DebugTheme.devIconSize, color);
@@ -619,13 +638,13 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
             if (hovered) {
-                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.hoverFill);
+                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.hoverVar));
             }
             var font = context().font();
             int tw = font.width(label);
             int tx = (w - tw) / 2;
             int ty = DebugTheme.textY(h, font.lineHeight);
-            canvas.drawString(label, tx, ty, DebugTheme.textPrimary, false);
+            canvas.drawString(label, tx, ty, ink(style(), DebugTheme.textVar), false);
         }
     }
 
@@ -907,11 +926,17 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                 wordmarkText,
                 0,
                 DebugTheme.textY(DebugTheme.toolbarHeight, font.lineHeight),
-                DebugTheme.textPrimary,
+                ink(style(), DebugTheme.textVar),
                 false
             );
             int dotY = (DebugTheme.toolbarHeight - logoSize) / 2;
-            canvas.roundedRect(font.width(wordmarkText) + wordmarkGap, dotY, logoSize, logoSize, 2, DebugTheme.accent);
+            canvas.fill(
+                font.width(wordmarkText) + wordmarkGap,
+                dotY,
+                logoSize,
+                logoSize,
+                ink(style(), DebugTheme.accentVar)
+            );
         }
     }
 
@@ -967,7 +992,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            paintPopup(canvas, width(), height());
+            paintPopup(style(), canvas, width(), height());
         }
     }
 
@@ -1029,26 +1054,15 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int w = width();
             int h = height();
 
-            // Shadow first, then the card, the header band and the separator; the
-            // hairline border is stroked last so it also edges the header.
-            canvas.shadow(0, 0, w, h, DebugTheme.radiusWindow, 0f, 6f, DebugTheme.panelShadow);
-            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusWindow, DebugTheme.panelBg);
+            // Square chrome: the body, the header band and the separator, with the
+            // hairline border stroked last so it also edges the header.
+            canvas.fill(0, 0, w, h, ink(style(), DebugTheme.panelBgVar));
 
             int headerH = DebugTheme.padWindow + DebugTheme.toolbarHeight;
-            canvas.roundedRect(
-                0,
-                0,
-                w,
-                headerH,
-                DebugTheme.radiusWindow,
-                DebugTheme.radiusWindow,
-                0,
-                0,
-                DebugTheme.panelHeaderBg
-            );
-            canvas.fill(0, headerH, w, 1, DebugTheme.titleSeparator);
+            canvas.fill(0, 0, w, headerH, ink(style(), DebugTheme.panelHeaderBgVar));
+            canvas.fill(0, headerH, w, 1, ink(style(), DebugTheme.panelBorderVar));
 
-            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusWindow, 0, 1f, DebugTheme.panelBorder);
+            canvas.strokeRect(0, 0, w, h, ink(style(), DebugTheme.panelBorderVar), 1);
         }
     }
 
@@ -1086,7 +1100,9 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int grip = DebugTheme.splitterGrip;
             int gripX = (w - grip) / 2;
             int gripY = (h - grip) / 2;
-            int color = hovered || splitting ? DebugTheme.accent : DebugTheme.textFaint;
+            int color = hovered || splitting
+                    ? ink(style(), DebugTheme.accentVar)
+                    : ink(style(), DebugTheme.textFaintVar);
             DevIcons.draw(DevIcons.Icon.grip, canvas, gripX, gripY, grip, color);
         }
     }
@@ -1232,7 +1248,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            paintPopup(canvas, width(), height());
+            paintPopup(style(), canvas, width(), height());
         }
     }
 
@@ -1263,7 +1279,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            paintPopup(canvas, width(), height());
+            paintPopup(style(), canvas, width(), height());
         }
     }
 
@@ -1293,15 +1309,16 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            paintPopup(canvas, width(), height());
+            paintPopup(style(), canvas, width(), height());
         }
     }
 
     /** A menu row: transparent at rest so the popup card shows through, washed on hover. */
     private static void styleMenuItem(ButtonWidget btn) {
-        btn.setTextColor(DebugTheme.textPrimary);
+        StyleContext style = btn.style();
+        btn.setTextColor(ink(style, DebugTheme.textVar));
         btn.setTextShadow(false);
-        btn.setColors(0x00000000, DebugTheme.hoverFill, DebugTheme.accentSoft);
+        btn.setColors(0x00000000, ink(style, DebugTheme.hoverVar), ink(style, DebugTheme.accentSoftVar));
         btn.useStyle(
             UIStyle.of(
                 UIStyles.widthOf(TaffyDimension.percent(1f)),
@@ -1311,18 +1328,9 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         );
     }
 
-    /** Paints a floating popup surface: drop shadow, raised card and hairline edge. */
-    private static void paintPopup(SceneCanvas canvas, int width, int height) {
-        canvas.shadow(0, 0, width, height, DebugTheme.radiusCard, 0f, 4f, DebugTheme.panelShadow);
-        canvas.roundedRect(
-            0,
-            0,
-            width,
-            height,
-            DebugTheme.radiusCard,
-            DebugTheme.panelElevatedBg,
-            1f,
-            DebugTheme.panelBorder
-        );
+    /** Paints a floating popup surface: a raised square card with a hairline edge. */
+    private static void paintPopup(StyleContext style, SceneCanvas canvas, int width, int height) {
+        canvas.fill(0, 0, width, height, ink(style, DebugTheme.panelElevatedBgVar));
+        canvas.strokeRect(0, 0, width, height, ink(style, DebugTheme.panelBorderVar), 1);
     }
 }

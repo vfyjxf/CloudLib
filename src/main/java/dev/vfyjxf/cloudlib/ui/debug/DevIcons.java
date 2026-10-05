@@ -27,9 +27,9 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
  * more than one.
  * <p>
  * The palette this draws with lives in {@link DebugTheme}; the {@code color}
- * argument is the glyph's only colour, so callers tint from the theme (for
- * example {@code DebugTheme.icon} at rest and {@code DebugTheme.iconHover} while
- * hovered).
+ * argument is the glyph's only colour, so callers tint from the resolved theme
+ * vars (for example {@code style().var(DebugTheme.textDimVar)} at rest and
+ * {@code textVar} while hovered).
  */
 public final class DevIcons {
 

@@ -1,18 +1,24 @@
 package dev.vfyjxf.cloudlib.ui.debug;
 
+import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
+
 /**
- * Design tokens for the DevTools overlay — the single source of visual truth
- * for every dark-theme inspector surface in this package.
+ * Design tokens for the DevTools overlay.
  * <p>
- * The palette is a flat dark inspector theme (near-black panels, a single blue
- * accent, muted greys for secondary text) laid out on a <strong>4px grid</strong>:
- * every spacing, radius and control size below is a multiple of 4 (the two
- * exceptions, {@code hlPadding} and the box-model band widths, are legacy
- * geometry rather than padding tokens). Values are ARGB, so a token carries its
- * own alpha and can be handed straight to the canvas primitives.
+ * Every colour the overlay paints resolves through a {@code --devtools-*} theme
+ * custom property: each token below is a {@link StyleVar} lens, read with
+ * {@code style().var(...)} at the draw site, so a theme can restyle the whole
+ * inspector without touching this package. DevTools therefore keeps no palette
+ * of its own — the ints carried by the lenses are their code-side fallbacks, the
+ * dark board this overlay paints when no theme declares the property.
+ * <p>
+ * Layout metrics stay plain ints: they are geometry rather than colour, and live
+ * on a <strong>4px grid</strong> — every spacing and control size below is a
+ * multiple of 4 (the exception, the box-model band widths, is a diagram measure
+ * rather than a padding token).
  * <p>
  * The class is deliberately free of any Minecraft dependency: it is plain
- * {@code int}/{@code String}-free data plus one layout helper, so it can be
+ * {@code int}/{@link StyleVar} data plus one layout helper, so it can be
  * referenced from anywhere in the pipeline — including from code that must not
  * touch the client — without dragging the game in. Vector iconography is the
  * sibling {@link DevIcons} class.
@@ -21,92 +27,64 @@ final class DebugTheme {
 
     private DebugTheme() {}
 
-    // region panel surfaces
+    // region palette (theme-declared)
 
-    /** Base panel background — the window body and docked split background. */
-    static final int panelBg = 0xF216191E;
-    /** Title bar / toolbar background, one step lighter than {@link #panelBg}. */
-    static final int panelHeaderBg = 0xF21E232B;
-    /** Raised surface: cards, popups and the overflow menu body. */
-    static final int panelElevatedBg = 0xF2262B34;
-    /** Hairline border around panels and separators. */
-    static final int panelBorder = 0x2EFFFFFF;
-    /** Emphasised border for focused or selected containers. */
-    static final int panelBorderStrong = 0x46FFFFFF;
-    /** Drop shadow cast by floating windows. */
-    static final int panelShadow = 0x66000000;
+    /** {@code --devtools-panel-bg} — the window body and docked split background; near-black at 95%. */
+    static final StyleVar<Integer> panelBgVar = StyleVar.color("--devtools-panel-bg").orElse(0xF216191E);
 
-    // endregion
+    /** {@code --devtools-panel-header-bg} — the title bar / toolbar band, one step lighter than {@link #panelBgVar}. */
+    static final StyleVar<Integer> panelHeaderBgVar = StyleVar.color("--devtools-panel-header-bg").orElse(0xF21E232B);
 
-    // region text
+    /** {@code --devtools-panel-elevated-bg} — raised surfaces: cards, popups and the overflow menu body. */
+    static final StyleVar<Integer> panelElevatedBgVar = StyleVar.color("--devtools-panel-elevated-bg")
+            .orElse(0xF2262B34);
 
-    /** Primary body text. */
-    static final int textPrimary = 0xFFE8EAED;
-    /** Secondary text: labels, property names, disabled-but-readable values. */
-    static final int textSecondary = 0xFF9AA0A6;
-    /** Faint text: placeholders, timestamps, empty-state hints. */
-    static final int textFaint = 0xFF6B7280;
+    /** {@code --devtools-panel-border} — the hairline around panels and separators; white at 18%. */
+    static final StyleVar<Integer> panelBorderVar = StyleVar.color("--devtools-panel-border").orElse(0x2EFFFFFF);
 
-    /** Section/group heading text. */
-    static final int sectionLabel = 0xFF8A93A6;
+    /** {@code --devtools-panel-border-strong} — the emphasised edge of focused or selected containers. */
+    static final StyleVar<Integer> panelBorderStrongVar = StyleVar.color("--devtools-panel-border-strong")
+            .orElse(0x46FFFFFF);
 
-    /** String value colour in the property inspector. */
-    static final int valueString = 0xFFE5A663;
-    /** Numeric value colour in the property inspector. */
-    static final int valueNumber = 0xFF7EC7A8;
-    /** Boolean value colour in the property inspector. */
-    static final int valueBool = 0xFF82A8FF;
+    /** {@code --devtools-text} — primary body text. */
+    static final StyleVar<Integer> textVar = StyleVar.color("--devtools-text").orElse(0xFFE8EAED);
 
-    // endregion
+    /** {@code --devtools-text-dim} — secondary text: labels, property names, readable-but-muted values. */
+    static final StyleVar<Integer> textDimVar = StyleVar.color("--devtools-text-dim").orElse(0xFF9AA0A6);
 
-    // region interaction
+    /** {@code --devtools-text-faint} — placeholders, timestamps and empty-state hints. */
+    static final StyleVar<Integer> textFaintVar = StyleVar.color("--devtools-text-faint").orElse(0xFF6B7280);
 
-    /** Primary accent: selection, focus rings, active controls. */
-    static final int accent = 0xFF4F8CFF;
-    /** Accent at low alpha, for selection fills and soft active states. */
-    static final int accentSoft = 0x264F8CFF;
-    /** Neutral hover wash applied over any surface. */
-    static final int hoverFill = 0x14FFFFFF;
-    /** Destructive hover (window close button). */
-    static final int closeHover = 0xFFFF6B6B;
-    /** Small chip / badge background. */
-    static final int chipBg = 0x1FFFFFFF;
+    /** {@code --devtools-accent} — selection, focus rings and active controls. */
+    static final StyleVar<Integer> accentVar = StyleVar.color("--devtools-accent").orElse(0xFF4F8CFF);
 
-    // endregion
+    /** {@code --devtools-accent-soft} — the accent at low alpha, for selection fills and soft active states. */
+    static final StyleVar<Integer> accentSoftVar = StyleVar.color("--devtools-accent-soft").orElse(0x264F8CFF);
 
-    // region text (legacy aliases kept for the migration)
+    /** {@code --devtools-hover} — the neutral hover wash laid over any surface. */
+    static final StyleVar<Integer> hoverVar = StyleVar.color("--devtools-hover").orElse(0x14FFFFFF);
 
-    static final int text = 0xFFE8EAED;
-    static final int textDim = 0xFF9AA0A6;
-    static final int category = 0xFF8A93A6;
-    static final int propName = 0xFF9AA0A6;
-    static final int propValueString = 0xFFE5A663;
-    static final int propValueNumber = 0xFF7EC7A8;
-    static final int propValueBool = 0xFF82A8FF;
-    static final int propValueDefault = 0xFF9AA0A6;
+    /** {@code --devtools-close-hover} — the destructive hover of the window close button. */
+    static final StyleVar<Integer> closeHoverVar = StyleVar.color("--devtools-close-hover").orElse(0xFFFF6B6B);
 
-    // endregion
+    /** {@code --devtools-chip-bg} — the background of a small chip or badge. */
+    static final StyleVar<Integer> chipBgVar = StyleVar.color("--devtools-chip-bg").orElse(0x1FFFFFFF);
 
-    // region controls
+    /** {@code --devtools-section-label} — section and group heading text. */
+    static final StyleVar<Integer> sectionLabelVar = StyleVar.color("--devtools-section-label").orElse(0xFF8A93A6);
 
-    static final int buttonHoverBg = 0x14FFFFFF;
-    static final int buttonActiveBg = 0x264F8CFF;
-    static final int icon = 0xFF9AA0A6;
-    static final int iconHover = 0xFFE8EAED;
-    static final int iconActive = 0xFFE8EAED;
-    static final int iconCloseHover = 0xFFFF6B6B;
+    /** {@code --devtools-value-string} — string values in the property inspector. */
+    static final StyleVar<Integer> valueStringVar = StyleVar.color("--devtools-value-string").orElse(0xFFE5A663);
 
-    static final int rowSelectedBg = 0x264F8CFF;
-    static final int rowHoverBg = 0x14FFFFFF;
-    static final int indentGuide = 0x24FFFFFF;
-    static final int sectionLine = 0x24FFFFFF;
+    /** {@code --devtools-value-number} — numeric values in the property inspector. */
+    static final StyleVar<Integer> valueNumberVar = StyleVar.color("--devtools-value-number").orElse(0xFF7EC7A8);
+
+    /** {@code --devtools-value-bool} — boolean values in the property inspector. */
+    static final StyleVar<Integer> valueBoolVar = StyleVar.color("--devtools-value-bool").orElse(0xFF82A8FF);
 
     // endregion
 
     // region window metrics
-
-    static final int windowBg = 0xF216191E;
-    static final int titleSeparator = 0x2EFFFFFF;
 
     static final int defaultWidth = 260;
     static final int minWidth = 200;
@@ -116,14 +94,7 @@ final class DebugTheme {
 
     // endregion
 
-    // region radii, spacing and control sizes (4px grid)
-
-    /** Floating window corner radius. */
-    static final int radiusWindow = 8;
-    /** Card / popup corner radius. */
-    static final int radiusCard = 6;
-    /** Chip and small button corner radius. */
-    static final int radiusChip = 4;
+    // region spacing and control sizes (4px grid)
 
     /** Outer padding of a window body. */
     static final int padWindow = 8;

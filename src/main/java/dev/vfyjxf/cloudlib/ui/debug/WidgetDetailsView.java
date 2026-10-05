@@ -8,11 +8,14 @@ import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
+import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.geometry.FloatSize;
 import dev.vfyjxf.taffy.style.TaffyDimension;
@@ -229,17 +232,26 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     }
 
     /**
+     * A theme ink read. Each {@link DebugTheme} lens carries the inspector palette
+     * as its code fallback, so an unset property still paints and a {@code null}
+     * here means the registry lost a lens.
+     */
+    private static int ink(StyleContext style, StyleVar<Integer> lens) {
+        return Checks.checkNotNull(style.var(lens), lens.name());
+    }
+
+    /**
      * The value ink: strings, numbers and booleans take their own hue, every
      * other value — including a non-default one — reads as secondary text.
      */
-    private static int valueColor(InspectionProperty prop) {
-        if (!prop.isNonDefault()) return DebugTheme.textSecondary;
+    private static int valueColor(StyleContext style, InspectionProperty prop) {
+        if (!prop.isNonDefault()) return ink(style, DebugTheme.textDimVar);
         String value = prop.value();
-        if (value.startsWith("\"")) return DebugTheme.valueString;
-        if (value.equals("true") || value.equals("false")) return DebugTheme.valueBool;
-        if (value.equals("null")) return DebugTheme.textSecondary;
-        if (number.matcher(value).matches()) return DebugTheme.valueNumber;
-        return DebugTheme.textSecondary;
+        if (value.startsWith("\"")) return ink(style, DebugTheme.valueStringVar);
+        if (value.equals("true") || value.equals("false")) return ink(style, DebugTheme.valueBoolVar);
+        if (value.equals("null")) return ink(style, DebugTheme.textDimVar);
+        if (number.matcher(value).matches()) return ink(style, DebugTheme.valueNumberVar);
+        return ink(style, DebugTheme.textDimVar);
     }
 
     /** Clips {@code text} to {@code maxWidth} pixels, marking the cut with a trailing ellipsis. */
@@ -320,13 +332,13 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     empty,
                     (w - font.width(empty)) / 2,
                     DebugTheme.textY(h, font.lineHeight),
-                    DebugTheme.textFaint,
+                    ink(style(), DebugTheme.textFaintVar),
                     false
                 );
                 return;
             }
 
-            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusCard, DebugTheme.panelElevatedBg);
+            canvas.fill(0, 0, w, h, ink(style(), DebugTheme.panelElevatedBgVar));
 
             int left = DebugTheme.padCard;
             int right = w - DebugTheme.padCard;
@@ -335,7 +347,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
             String size = targetWidth + " × " + targetHeight;
             int sizeX = right - font.width(size);
-            canvas.drawString(size, sizeX, titleY, DebugTheme.textFaint, false);
+            canvas.drawString(size, sizeX, titleY, ink(style(), DebugTheme.textFaintVar), false);
 
             String keyText = key == null ? "" : " #" + key;
             int available = sizeX - grid - left;
@@ -343,12 +355,18 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             if (!keyText.isEmpty() && font.width(name) + font.width(keyText) > available) {
                 keyText = truncate(font, keyText, available - font.width(name));
             }
-            canvas.drawString(name, left, titleY, DebugTheme.textPrimary, false);
+            canvas.drawString(name, left, titleY, ink(style(), DebugTheme.textVar), false);
             if (!keyText.isEmpty()) {
-                canvas.drawString(keyText, left + font.width(name), titleY, DebugTheme.accent, false);
+                canvas.drawString(keyText, left + font.width(name), titleY, ink(style(), DebugTheme.accentVar), false);
             }
 
-            canvas.drawString(truncate(font, crumb, right - left), left, crumbY, DebugTheme.textFaint, false);
+            canvas.drawString(
+                truncate(font, crumb, right - left),
+                left,
+                crumbY,
+                ink(style(), DebugTheme.textFaintVar),
+                false
+            );
         }
 
         /** The root-to-leaf type-name chain of the widget's object-identity path. */
@@ -363,10 +381,10 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     }
 
     /**
-     * The property filter: a recessed rounded plate holding the text field,
-     * with the magnifier drawn in the left gutter the field's padding is held
-     * clear of. The plate is painted here so the field itself draws no
-     * background or border.
+     * The property filter: a recessed plate holding the text field, with the
+     * magnifier drawn in the left gutter the field's padding is held clear of.
+     * The plate is painted here so the field itself draws no background or
+     * border.
      */
     private static final class FilterRow extends WidgetGroup<Widget> {
 
@@ -383,8 +401,11 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     UIStyles.padding(0, 6, 0, searchIconInset)
                 )
             );
-            field = TextFieldWidget.create().setPlaceholder("Filter properties").setTextColor(DebugTheme.textPrimary)
-                    .setPlaceholderColor(DebugTheme.textFaint);
+            // the field caches its inks, so both are read once here — before any
+            // theme reaches this node, which yields the lenses' code fallback
+            field = TextFieldWidget.create().setPlaceholder("Filter properties")
+                    .setTextColor(ink(style(), DebugTheme.textVar))
+                    .setPlaceholderColor(ink(style(), DebugTheme.textFaintVar));
             field.setBackgroundTexture(new ColorTexture(0x00000000));
             field.setBorderTexture(new ColorTexture(0x00000000));
             field.useStyle(
@@ -399,14 +420,15 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.roundedRect(0, 0, width(), height(), DebugTheme.radiusChip, filterFill, 1, DebugTheme.panelBorder);
+            canvas.fill(0, 0, width(), height(), filterFill);
+            canvas.strokeRect(0, 0, width(), height(), ink(style(), DebugTheme.panelBorderVar));
             DevIcons.draw(
                 DevIcons.Icon.search,
                 canvas,
                 6,
                 (height() - searchIconSize) / 2,
                 searchIconSize,
-                DebugTheme.textFaint
+                ink(style(), DebugTheme.textFaintVar)
             );
         }
     }
@@ -430,7 +452,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.roundedRect(0, 0, width(), height(), DebugTheme.radiusCard, DebugTheme.panelElevatedBg);
+            canvas.fill(0, 0, width(), height(), ink(style(), DebugTheme.panelElevatedBgVar));
         }
     }
 
@@ -456,10 +478,16 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             var font = Minecraft.getInstance().font;
-            canvas.drawString(title, 0, DebugTheme.textY(height(), font.lineHeight), DebugTheme.sectionLabel, false);
+            canvas.drawString(
+                title,
+                0,
+                DebugTheme.textY(height(), font.lineHeight),
+                ink(style(), DebugTheme.sectionLabelVar),
+                false
+            );
             int lineX = font.width(title) + 6;
             if (lineX < width()) {
-                canvas.fill(lineX, height() / 2, width() - lineX, 1, DebugTheme.sectionLine);
+                canvas.fill(lineX, height() / 2, width() - lineX, 1, ink(style(), DebugTheme.panelBorderVar));
             }
         }
     }
@@ -490,7 +518,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             if (hovered) {
-                canvas.fill(0, 0, width(), height(), DebugTheme.hoverFill);
+                canvas.fill(0, 0, width(), height(), ink(style(), DebugTheme.hoverVar));
             }
             var font = Minecraft.getInstance().font;
             int y = DebugTheme.textY(propLineHeight, font.lineHeight);
@@ -499,11 +527,11 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             if (font.width(name) > propNameWidth) {
                 name = truncate(font, name, propNameWidth);
             }
-            canvas.drawString(name, 0, y, DebugTheme.textSecondary, false);
+            canvas.drawString(name, 0, y, ink(style(), DebugTheme.textDimVar), false);
 
             int valueX = propNameWidth + valueGap;
             int valueWidth = width() - valueX - valuePadRight;
-            int color = valueColor(prop);
+            int color = valueColor(style(), prop);
             for (FormattedCharSequence line : wrap(prop.value(), valueWidth)) {
                 canvas.text(line, valueX, y, color, false);
                 y += propLineHeight;
@@ -553,16 +581,17 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             FloatRect padding = layout != null && layout.padding() != null ? layout.padding() : FloatRect.ZERO;
 
             // flat bands: one concentric fill per layer, hairline at every boundary,
-            // and the rounded outer edge stroked over the lot
+            // and the outer edge stroked over the lot
             int b = DebugTheme.bmBand;
-            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusCard, DebugTheme.bmMargin);
+            int hairline = ink(style(), DebugTheme.panelBorderVar);
+            canvas.fill(0, 0, w, h, DebugTheme.bmMargin);
             canvas.fill(b, b, w - 2 * b, h - 2 * b, DebugTheme.bmBorder);
             canvas.fill(2 * b, 2 * b, w - 4 * b, h - 4 * b, DebugTheme.bmPadding);
             canvas.fill(3 * b, 3 * b, w - 6 * b, h - 6 * b, DebugTheme.bmContent);
-            canvas.strokeRect(b, b, w - 2 * b, h - 2 * b, DebugTheme.panelBorder);
-            canvas.strokeRect(2 * b, 2 * b, w - 4 * b, h - 4 * b, DebugTheme.panelBorder);
-            canvas.strokeRect(3 * b, 3 * b, w - 6 * b, h - 6 * b, DebugTheme.panelBorder);
-            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusCard, 0, 1, DebugTheme.panelBorder);
+            canvas.strokeRect(b, b, w - 2 * b, h - 2 * b, hairline);
+            canvas.strokeRect(2 * b, 2 * b, w - 4 * b, h - 4 * b, hairline);
+            canvas.strokeRect(3 * b, 3 * b, w - 6 * b, h - 6 * b, hairline);
+            canvas.strokeRect(0, 0, w, h, hairline);
 
             var font = Minecraft.getInstance().font;
             // per-side band values; top/bottom centered horizontally, left/right centered in the band
@@ -594,7 +623,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 size,
                 Math.max(3 * b + 1, (w - tw) / 2),
                 DebugTheme.textY(h, font.lineHeight),
-                DebugTheme.textPrimary,
+                ink(style(), DebugTheme.textVar),
                 false
             );
         }

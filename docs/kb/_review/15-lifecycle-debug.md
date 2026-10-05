@@ -366,3 +366,16 @@ DevTools-panel strip is still ~260 px wide by 80 % tall at the right edge (`Debu
 `DevToolsWindow.contentInsets()`, and `PickerServiceImpl.java:122` still arms the overlay the same way
 (open if closed, highlight on, `setInspectMode(true)`). Geometry and inspect semantics are unchanged,
 so that topic was left unmodified per instruction.
+
+## Addendum — 2026-10-06 — DevTools goes square and theme-driven
+
+User feedback on the dark redesign: no standalone palette, no rounded
+corners. `DebugTheme` now exposes colors as `StyleVar` lenses
+(`--devtools-*`, `StyleVar.color(...).orElse(dark)`), shipped values live
+in `themes/standard/base.css` `:root`, and every view reads
+`style().var(...)`. All `roundedRect`/`shadow` calls in `ui/debug` are
+gone — panels, menus, chips and cards are square `fill` + 1px
+`strokeRect`. Row anchors re-verified: window `:30,91`, tree `:32,101,167`,
+details `:48,156,281`, `DevIcons :45,60`, `DebugTheme :26`. Runtime
+evidence: `group:agenttools` 4/4 PASS on the square UI, zero css-parse
+errors in the client log, pixel probes match the css values exactly.

@@ -7,9 +7,12 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.ui.Textures;
+import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
@@ -151,6 +154,15 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         return count;
     }
 
+    /**
+     * A theme ink read for the tree chrome. Each {@link DebugTheme} lens carries
+     * the inspector palette as its code fallback, so an unset property still
+     * paints and a {@code null} here means the registry lost a lens.
+     */
+    private static int ink(StyleContext style, StyleVar<Integer> lens) {
+        return Checks.checkNotNull(style.var(lens), lens.name());
+    }
+
     @Override
     public void tick() {
         super.tick();
@@ -217,16 +229,16 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int h = height();
             if (isSelected) {
-                canvas.fill(0, 0, width(), h, DebugTheme.accentSoft);
-                canvas.fill(0, 0, 2, h, DebugTheme.accent);
+                canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.accentSoftVar));
+                canvas.fill(0, 0, 2, h, ink(style(), DebugTheme.accentVar));
             } else if (hovered) {
-                canvas.fill(0, 0, width(), h, DebugTheme.hoverFill);
+                canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.hoverVar));
             }
 
             // indent guides, each aligned with the arrow centre of the ancestor row it belongs to
             for (int d = 1; d <= depth; d++) {
                 int guideX = d * DebugTheme.rowIndent - DebugTheme.rowIndent / 2;
-                canvas.fill(guideX, 0, 1, h, DebugTheme.indentGuide);
+                canvas.fill(guideX, 0, 1, h, ink(style(), DebugTheme.panelBorderVar));
             }
 
             var font = Minecraft.getInstance().font;
@@ -235,7 +247,7 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
             if (hasChildren) {
                 int arrowX = arrowLeft();
                 int arrowY = (h - arrowSize) / 2;
-                int arrowColor = hovered ? DebugTheme.accent : DebugTheme.textSecondary;
+                int arrowColor = hovered ? ink(style(), DebugTheme.accentVar) : ink(style(), DebugTheme.textDimVar);
                 DevIcons.draw(
                     isExpanded ? DevIcons.Icon.chevronDown : DevIcons.Icon.chevronRight,
                     canvas,
@@ -246,18 +258,24 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
                 );
             }
 
-            int nameColor = node.visible() ? DebugTheme.textPrimary : DebugTheme.textFaint;
+            int nameColor = node.visible() ? ink(style(), DebugTheme.textVar) : ink(style(), DebugTheme.textFaintVar);
             String name = node.inspectionTypeName();
             canvas.drawString(name, x, textY, nameColor, false);
             x += font.width(name);
 
             Object key = node.key();
             if (key != null) {
-                canvas.drawString("#" + key, x + 4, textY, DebugTheme.accent, false);
+                canvas.drawString("#" + key, x + 4, textY, ink(style(), DebugTheme.accentVar), false);
             }
 
             String size = node.width() + "×" + node.height();
-            canvas.drawString(size, width() - 6 - font.width(size), textY, DebugTheme.textFaint, false);
+            canvas.drawString(
+                size,
+                width() - 6 - font.width(size),
+                textY,
+                ink(style(), DebugTheme.textFaintVar),
+                false
+            );
         }
 
         /** Left edge of the row's expand chevron, centred in the row's indent column. */
