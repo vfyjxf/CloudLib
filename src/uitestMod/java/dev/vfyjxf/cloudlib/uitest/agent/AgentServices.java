@@ -1,0 +1,144 @@
+package dev.vfyjxf.cloudlib.uitest.agent;
+
+import java.util.ServiceLoader;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Lookup of the agent tooling's pluggable implementations. Every seam is discovered through
+ * {@link ServiceLoader} from {@code META-INF/services} entries contributed under
+ * {@code src/uitestMod/resources} — present in the cloudlibuitest dev mod, invisible to unit
+ * tests, which construct implementations directly. A seam with no registered implementation
+ * answers every call with {@link AgentErrors#INTERNAL}, so the HTTP surface stays complete while
+ * pieces are still landing.
+ */
+public final class AgentServices {
+
+    private static final String NOT_REGISTERED =
+            "no implementation registered — the cloudlibuitest dev mod is not loaded";
+
+    private static final AgentToolService TOOLS = loadFirst(AgentToolService.class, new UnavailableTools());
+    private static final ScreenshotService SCREENSHOTS =
+            loadFirst(ScreenshotService.class, new UnavailableScreenshots());
+    private static final PickerService PICKER = loadFirst(PickerService.class, new UnavailablePicker());
+    private static final UitestService UITEST = loadFirst(UitestService.class, new UnavailableUitest());
+
+    private AgentServices() {}
+
+    /** The agent tool service serving the HTTP surface. */
+    public static AgentToolService tools() {
+        return TOOLS;
+    }
+
+    /** The screenshot seam. */
+    public static ScreenshotService screenshots() {
+        return SCREENSHOTS;
+    }
+
+    /** The picker seam. */
+    public static PickerService picker() {
+        return PICKER;
+    }
+
+    /** The uitest bridge seam. */
+    public static UitestService uitest() {
+        return UITEST;
+    }
+
+    private static <T> T loadFirst(Class<T> type, T fallback) {
+        return ServiceLoader.load(type, AgentServices.class.getClassLoader()).findFirst().orElse(fallback);
+    }
+
+    private static final class UnavailableTools implements AgentToolService {
+        @Override
+        public AgentResult health() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult scenes() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uiInspect(int sceneIndex, String route) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uiScreenshot(
+                @Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult pickerStart() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult pickerCancel() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult pickerStatus() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uitestRun(String selection) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uitestReport() {
+            return unavailable();
+        }
+    }
+
+    private static final class UnavailableScreenshots implements ScreenshotService {
+        @Override
+        public AgentResult screenshot(
+                @Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format) {
+            return unavailable();
+        }
+    }
+
+    private static final class UnavailablePicker implements PickerService {
+        @Override
+        public AgentResult start() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult cancel() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult status() {
+            return unavailable();
+        }
+    }
+
+    private static final class UnavailableUitest implements UitestService {
+        @Override
+        public AgentResult run(String selection) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult report() {
+            return unavailable();
+        }
+    }
+
+    private static AgentResult unavailable() {
+        return AgentResult.error(AgentErrors.INTERNAL, NOT_REGISTERED);
+    }
+}
