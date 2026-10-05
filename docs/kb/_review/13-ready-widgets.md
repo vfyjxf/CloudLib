@@ -327,3 +327,81 @@ than grown (weight/edge facts out, wash/rule/frame facts in).
 
 Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 15 topic files, 0 failures, 0 warnings;
 `wc -c` 8184 ≤ 8192.
+
+---
+
+## 2026-10-04 addendum — themed item count badges (C1)
+
+Appended, nothing above rewritten. The item-cells row gained the badge contract: `--count-style`
+(`d1`..`d6`; absent/unknown = vanilla) plus `--count-ink` / `--count-plate` / `--count-shadow`,
+`d3` growing the cell to 23px with the row/grid stride following, and `OverflowChipWidget.of(int)`
+(the 18×18 rounded-2px `+n` chip, plate @60%, 0.75 text). The row now cites
+`IconRowWidget.java:58,65,113,143,183`; `SlotGridWidget.java:40,61,140,153`;
+`ItemStripWidget.java:21,30`; `IconRenderMode.java:16`; `SlotCellWidget.java:59,99,195`;
+`OverflowChipWidget.java:24,41,55`. The helpers row's `SlotCellWidget.java` anchor moved
+`:38,41` → `:42,45`; the item-cells pitfall's anchors moved to `IconRowWidget.java:58,193` and
+`SlotGridWidget.java:40,102`; the public-constructor pitfall now points at the table's two
+representative anchors (`EntityTagWidget.java:23`, `SlotGridWidget.java:40`) since every name it
+used to list is already in a table row.
+
+Where the badge detail lives: the badge's canvas-side facts (the `SceneCanvas` overload, the
+`CountLook` / `CountStyle` / `ItemCountFormat` values behind the look) are owned by the new
+`18-item-badges.md`, linked from this row; only the widget-facing knob, tokens, looks and the chip
+are stated here, so no fact is duplicated across the two pages.
+
+Byte swap to fit: the mental model, the `--fill-rule` clause, two pitfall bullets, the health-plate
+row and the example's spacer line were tightened; the `SpacerWidget` fact they dropped is still the
+`SpacerWidget` table row. Net 8191 → **8148** (≤8192, 44 B headroom).
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 18 topic files, 0 failures, 0 warnings.
+
+---
+
+## 2026-10-04 addendum — a declared-empty slot background suppresses the bevel (v2.6)
+
+Appended, nothing above rewritten. Ruling v2.6 makes the eight built-in theme families ship no slot
+bed at all: their sheets declare `background: empty` on `world-content .wc-items .slot` and
+`nimbus-target-panel .wc-items .slot`. For that declaration to mean "draw nothing" rather than "fall
+back", `SlotCellWidget` now draws its vanilla bevel only when the sheet declares **no** slot
+background at all — a genuinely undeclared sheet keeps the stock fallback, while a declared
+`background: empty` (or `none`) draws neither bed nor border, so slot chrome stays theme-ownable.
+The decision lives in `SlotCellWidget.paintsVanillaBed()` (`SlotCellWidget.java:216`): it returns
+false for a non-empty themed background and for any declared key (`style().has(Styles.background)`),
+true only while the key was never applied. `renderInternal` consults it before `bed()`.
+
+The pitfall "A setter's texture never outranks a theme" now carries the slot carve-out and cites
+`SlotCellWidget.java:216`. Anchors on the changed class moved `:42,45` → `:46,49` and
+`:59,99,195` → `:63,103,203` (class declaration and javadoc grew, `paintsVanillaBed()` inserted
+before `hoverOverlay()`); the same shifts are applied in `18-item-badges.md` (`:99` → `:103`,
+`:104` → `:108`, `:99,195` → `:103,203`).
+
+New proof: `IconRowWidgetTest.aSheetThatDeclaresAnEmptyBackgroundSuppressesTheBed` — with no theme
+`paintsVanillaBed()` is true, after `.slot { background: empty }` the key is declared and its value
+is `VisualTexture.empty`, and `paintsVanillaBed()` is false;
+`cellsFallBackToTheVanillaBedWhenTheSheetPaintsNone` keeps pinning the undeclared fallback.
+
+Byte swap to fit: `13-ready-widgets.md` mental model dropped the redundant "(a few expose a
+constructor)" clause (the public-constructor pitfall below already states it), net 8148 → **8191**
+(≤8192, 1 B headroom). `18-item-badges.md` is 4416 B, unchanged in size.
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 18 topic files, 0 failures, 0 warnings.
+
+---
+
+## 2026-10-05 addendum — v2.8 scale ladder + the overflow chip deleted
+
+Appended, nothing above rewritten. The item-cells row drops `OverflowChipWidget.of(int)`, the
+`18×18 rounded-2px, plate @60%, 0.75 text` chip clause and the `OverflowChipWidget.java:24,41,55`
+anchors: the class and `OverflowChipWidgetTest` are gone (ruling v2.8 — nothing follows the visible
+slots; zero Nimbus references). The row's badge clause still states the widget-facing knob
+(`--count-style` `d1`..`d6`, three `--count-*` tokens, `d3`'s 23px cell) with its
+`IconRowWidget.java:58,65,113,143,183` / `SlotGridWidget.java:40,61,140,153` /
+`SlotCellWidget.java:63,103,203` anchors unchanged. The mental model's control count falls
+27 → 26, and the `18-item-badges.md` See-also no longer advertises a `+n` chip.
+
+Badge-side facts changed by the same ruling (scale ladder 0.75/0.5, `CountLook.smallPlateHeight`)
+are owned by `18-item-badges.md` and recorded in its same-date addendum.
+
+Byte swap: dropping the chip clause took the file 8191 → **8063** B (≤8192, 129 B headroom).
+
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 18 topic files, 0 failures, 0 warnings.

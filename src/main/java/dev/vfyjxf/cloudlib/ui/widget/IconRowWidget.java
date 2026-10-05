@@ -50,6 +50,7 @@ public final class IconRowWidget extends CompositeWidget<Widget> {
     private List<ItemStack> items = List.of();
     private boolean slotBacked = false;
     private IconRenderMode iconMode = IconRenderMode.model;
+    private int lastStride = SlotCellWidget.cell;
 
     // region factories
 
@@ -167,6 +168,7 @@ public final class IconRowWidget extends CompositeWidget<Widget> {
         }
         while (cells.size() < needed) {
             SlotCellWidget added = new SlotCellWidget(this, cellBounds(cells.size()), true);
+            added.onGeometryChanged(this::cellGeometryChanged);
             cells.add(added);
             add(added);
         }
@@ -174,9 +176,36 @@ public final class IconRowWidget extends CompositeWidget<Widget> {
         for (int i = 0; i < cells.size(); i++) {
             cells.get(i).setStack(items.get(i));
         }
-        defaultStyle(UIStyle.of(UIStyles.sizeOf(rowWidth(needed), cell)));
+        applyRowSize();
+    }
+
+    /** The cell height the row wants — 18 by default, 23 under a {@code --count-style: d3} theme. */
+    int strideHeight() {
+        int stride = SlotCellWidget.cell;
+        for (SlotCellWidget cell : cells) {
+            stride = Math.max(stride, cell.preferredHeight());
+        }
+        return stride;
+    }
+
+    private void applyRowSize() {
+        lastStride = strideHeight();
+        defaultStyle(UIStyle.of(UIStyles.sizeOf(rowWidth(cells.size()), lastStride)));
         if (lifecycle().mounted()) {
             scene().layoutTree().markDirty(nodeId());
+        }
+    }
+
+    /** A cell's look changed the stride — re-declare the row size and relayout the subtree. */
+    private void cellGeometryChanged() {
+        if (strideHeight() == lastStride) {
+            return;
+        }
+        applyRowSize();
+        for (SlotCellWidget cell : cells) {
+            if (cell.lifecycle().mounted()) {
+                scene().layoutTree().markDirty(cell.nodeId());
+            }
         }
     }
 
@@ -190,9 +219,9 @@ public final class IconRowWidget extends CompositeWidget<Widget> {
         }
     }
 
-    /** The one place that knows a row cell is {@code index * 18} from the left. */
-    private static Supplier<Rect> cellBounds(int index) {
-        return () -> new Rect(cellX(index), 0, cell, cell);
+    /** The one place that knows a row cell is {@code index * 18} from the left, at the row's stride. */
+    private Supplier<Rect> cellBounds(int index) {
+        return () -> new Rect(cellX(index), 0, cell, strideHeight());
     }
 
     /** The cells mirror this row's selector surface — a state flip has to re-resolve them too. */

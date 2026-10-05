@@ -3,6 +3,7 @@ package dev.vfyjxf.cloudlib.ui.widget;
 import dev.vfyjxf.cloudlib.api.css.CssParser;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.canvas.CountLook;
 import dev.vfyjxf.cloudlib.api.ui.style.Styles;
 import dev.vfyjxf.cloudlib.api.ui.style.Theme;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
@@ -215,12 +216,74 @@ class IconRowWidgetTest {
     @Test
     void cellsFallBackToTheVanillaBedWhenTheSheetPaintsNone() {
         IconRowWidget row = IconRowWidget.items(List.of(new ItemStack(Items.APPLE)), 9).slotBacked(true);
-        Widget cell = row.children().getFirst();
+        SlotCellWidget cell = (SlotCellWidget) row.children().getFirst();
         assertTrue(((WidgetPart) cell).texture() == null, "the shared cell has no code texture: it draws the bed");
+        assertTrue(cell.paintsVanillaBed(), "an undeclared sheet falls back to the bevel");
 
         Theme theme = theme(".slot { background: color(#202020) }");
         cell.applyThemeStyle(theme.resolve(cell));
         assertEquals(0xFF202020, ((ColorTexture) Objects.requireNonNull(((WidgetPart) cell).texture())).color());
+        assertFalse(cell.paintsVanillaBed(), "a declared bed wins over the fallback");
+    }
+
+    @Test
+    void aSheetThatDeclaresAnEmptyBackgroundSuppressesTheBed() {
+        IconRowWidget row = IconRowWidget.items(List.of(new ItemStack(Items.APPLE)), 9).slotBacked(true);
+        SlotCellWidget cell = (SlotCellWidget) row.children().getFirst();
+        assertTrue(cell.paintsVanillaBed(), "undeclared to start: the bevel is the fallback");
+
+        cell.applyThemeStyle(theme(".slot { background: empty }").resolve(cell));
+        assertTrue(cell.style().has(Styles.background), "the sheet declared the key");
+        assertTrue(cell.style().visualContext().background().isEmpty(), "and declared it empty");
+        assertFalse(cell.paintsVanillaBed(), "a declared-empty sheet owns the cell: no bed, no bevel");
+    }
+
+    // endregion
+
+    @Test
+    void theCornerTabLookGrowsTheRowStride() {
+        try (WidgetTestScene fixture = new WidgetTestScene(220, 60)) {
+            IconRowWidget row = fixture
+                    .add(IconRowWidget.items(List.of(new ItemStack(Items.APPLE, 1200)), 9).slotBacked(true));
+            fixture.stabilize();
+            assertEquals(18, row.height());
+
+            theme(".slot { --count-style: d3 }").applyTree(row);
+            fixture.stabilize();
+
+            assertEquals(23, row.height(), "one cell of the corner-tab look is 23px tall");
+            assertEquals(23, row.strideHeight());
+            assertEquals(new Rect(0, 0, 18, 23), row.children().getFirst().bounds());
+        }
+    }
+
+    // region count badge (stock fallback)
+
+    @Test
+    void anUndeclaredCountStyleLeavesTheCellOnTheVanillaPath() {
+        IconRowWidget row = IconRowWidget.items(List.of(new ItemStack(Items.APPLE, 1200)), 9).slotBacked(true);
+        SlotCellWidget cell = (SlotCellWidget) row.children().getFirst();
+
+        assertNull(cell.countLook(), "no --count-style is no badge look — the vanilla decoration draws");
+        assertEquals(18, cell.preferredHeight(), "the stock cell height");
+
+        theme(".slot { --count-style: nope }").applyTree(row);
+        assertNull(cell.countLook(), "an unknown ident is no look either");
+        assertEquals(18, cell.preferredHeight());
+    }
+
+    @Test
+    void aDeclaredCountStyleResolvesOnTheCell() {
+        IconRowWidget row = IconRowWidget.items(List.of(new ItemStack(Items.APPLE, 1200)), 9).slotBacked(true);
+        SlotCellWidget cell = (SlotCellWidget) row.children().getFirst();
+
+        theme(".slot { --count-style: d2 }").applyTree(row);
+        assertEquals(CountLook.d2, cell.countLook());
+        assertEquals(18, cell.preferredHeight(), "the plate look keeps the stock stride");
+
+        theme(".slot { --count-style: d3 }").applyTree(row);
+        assertEquals(CountLook.d3, cell.countLook());
+        assertEquals(23, cell.preferredHeight(), "the corner tab grows the cell");
     }
 
     // endregion

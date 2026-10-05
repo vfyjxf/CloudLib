@@ -4,7 +4,7 @@
 
 ## Mental model
 
-`SceneCanvas` is the only draw surface: batched primitives wait on `flushBatch()`, SDF shapes never batch. Textures are `VisualTexture` values; `BatchableTexture` emits via `VertexEmitter`. `color(int)` tints the subtree per channel until `resetColor()`. Tooltips, overlays, scrolling and debug hang off the widget tree ([01](01-widget-tree.md)).
+`SceneCanvas` is the only draw surface: batched primitives wait on `flushBatch()`, SDF shapes never batch. Textures are `VisualTexture`; `BatchableTexture` emits via `VertexEmitter`. `color(int)` tints the subtree per channel until `resetColor()`. Tooltips, overlays, scroll and debug hang off the widget tree ([01](01-widget-tree.md)).
 
 ## Packages & imports
 
@@ -25,9 +25,9 @@ Prefix `dev.vfyjxf.cloudlib.`:
 
 |Signature|Purpose|Contract|
 |---|---|---|
-|`SceneCanvas.create(GuiGraphics)`, `flushBatch()`, `fill(int×4,int)`, `line(float×5,int)`, `strokeRect(int×4,int)`, `coloredQuad(float×8,int×4)`|Entry|flush drains, order kept (`SceneCanvas.java:48,370`, `SceneCanvas.java:725,815`)|
-|`texture(VisualTexture,int×4)`, `sprite(ResourceLocation,int×4)`, `blit(ResourceLocation,int×10)`; `roundedRect(int×4,float,int)`, `circle(float×3,int)`, `shadow(int×4,float×3,int)`, `guideLine(List<FloatPos>,@Nullable GuideLineStyle)`, `bezierQuadratic`/`bezierCubic`|Draw|w/h ≤ 0 skipped, else direct+tinted (`SceneCanvas.java:590`); never batch, no uniform → ISE (`SceneCanvas.java:1043,975`)|
-|`color(int)`, `multiplyColor(int,int)`, `resetColor()`; `pushClip(int×4)`, `scoped(int×4,Runnable)`, `pushViewport(Viewport)`, `ClipStack`|State|per-channel multiply, `0xFFFFFFFF` identity (`SceneCanvas.java:527,546`); local coords, empty-stack pop → ISE (`SceneCanvas.java:2255,1879`, `ClipStack.java:36`)|
+|`SceneCanvas.create(GuiGraphics)`, `flushBatch()`, `fill(int×4,int)`, `line(float×5,int)`, `strokeRect(int×4,int)`, `coloredQuad(float×8,int×4)`|Entry|flush drains, order kept (`SceneCanvas.java:48,370,725,815`)|
+|`texture(VisualTexture,int×4)`, `sprite(ResourceLocation,int×4)`, `blit(ResourceLocation,int×10)`; `roundedRect(int×4,float,int)`, `circle(float×3,int)`, `shadow(int×4,float×3,int)`, `guideLine(List<FloatPos>,@Nullable GuideLineStyle)`, `bezierQuadratic`/`bezierCubic`|Draw|w/h ≤ 0 skipped, else direct+tinted (`SceneCanvas.java:590`); never batch, no uniform → ISE (`SceneCanvas.java:1043,975`); themed item badges: [18](18-item-badges.md)|
+|`color(int)`, `multiplyColor(int,int)`, `resetColor()`; `pushClip(int×4)`, `scoped(int×4,Runnable)`, `pushViewport(Viewport)`, `ClipStack`|State|per-channel multiply, `0xFFFFFFFF` identity (`SceneCanvas.java:527,546`); local coords, empty-stack pop → ISE (`SceneCanvas.java:2255,1879`; `ClipStack.java:36`)|
 |`preserveDepth()`, `renderLayered(Consumer<GuiGraphics>)`, `textBatch(Consumer<SceneCanvas.TextBatch>)`; `VisualTexture.render(GuiGraphics,int×4)`, `empty`, `isEmpty()`, `multiply(int,int)`; `BatchableTexture.emit(VertexEmitter,float×4,int)`, `supportsBatching()`|Mode|forwarded channel (`SceneCanvas.java:119,1822,1625`); `empty` = nothing, emitter textured/coloured (`VisualTexture.java:27,107`, `BatchableTexture.java:46,54`)|
 |`NineSliceTexture.region(ResourceLocation,int×8)`, `withWrap(NineSliceTexture.Wrap)`; `BuiltInTextures.get(@Nullable String)`, `ids()`, `Ore.btnDefault`|9-slice|L,R,T,B borders, size from file, unknown id → null (`NineSliceTexture.java:175`, `NineSliceTexture.java:822`, `BuiltInTextures.java:454,468`)|
 |`ImageTexture(ResourceLocation,…)`, `TiledTexture(ResourceLocation,…)`, `SpriteTexture(TextureAtlasSprite,int×2)`, `TintedTexture.of(VisualTexture,int)`; `CompositeTexture.builder()`, `Builder.add`/`addIf`/`build()`, `ColorTexture(int)`, `BorderTexture.of(int,int)`, `ShadowTexture(int×5)`|Layer|negative w/h = intrinsic, resolved on first access (`SpriteTexture.java:27`); first add = bottom, tint multiplies layer colour (`CompositeTexture.java:13`, `RoundedRectTexture.java:8`)|

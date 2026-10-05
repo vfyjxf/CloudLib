@@ -272,3 +272,28 @@ disabled"), `TooltipLocator.java:87` (clamped `[0, size]` — semantics intact).
 near-copy, all three mandated conflict resolutions verified true. Gates:
 `python3 docs/kb/tools/kb_check.py` → `PASS — 15 topic files, 0 failures, 0 warnings`;
 `wc -c` → 8175 ≤ 8192; `./gradlew compileSamplesJava --rerun` → `BUILD SUCCESSFUL` (1 executed).
+
+---
+
+## 2026-10-04 addendum — themed item count badges (C1)
+
+Appended, nothing above rewritten. The Draw row gained `; themed item badges: [18](18-item-badges.md)`.
+The pointer is the whole change to this file: the badge's own facts (the `SceneCanvas`
+`renderItemDecorations(..., @Nullable CountStyle)` overload at `SceneCanvas.java:2327`, the six
+`CountLook` geometry entries, `CountStyle`'s token fallbacks and alpha re-composition, and the
+`ItemCountFormat` label ladder) live in the new `18-item-badges.md`, because this page was at 8175 B
+with the cap at 8192 and the facts form a subsystem of their own.
+
+Byte swap to fit the pointer: the Entry row's two `SceneCanvas.java` citations were folded
+(`:48,370`, `:725,815` → `:48,370,725,815`), and two phrases in the mental model were shortened
+(`VisualTexture values` → `VisualTexture`, `scrolling` → `scroll`). No fact was dropped: the same
+anchors and the same scope words remain.
+
+New/changed public API it points at: `SceneCanvas.renderItemDecorations(ItemStack, int, int,
+@Nullable String, @Nullable CountStyle)`; `CountLook` / `CountStyle` / `ItemCountFormat`
+(`dev.vfyjxf.cloudlib.api.ui.canvas`) and `OverflowChipWidget.of(int)`
+(`dev.vfyjxf.cloudlib.ui.widget`). `_manifest.yaml`'s `dev.vfyjxf.cloudlib.api.ui.canvas` entry now
+also lists `18-item-badges.md`.
+
+Byte budget: 8175 → **8190** (≤8192, 2 B headroom).
+Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 18 topic files, 0 failures, 0 warnings.

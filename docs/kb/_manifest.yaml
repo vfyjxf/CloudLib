@@ -29,7 +29,7 @@ dev.vfyjxf.cloudlib.api.ui: 01-widget-tree.md
 dev.vfyjxf.cloudlib.api.ui.base: 01-widget-tree.md, 02-screens-menus.md
 dev.vfyjxf.cloudlib.api.ui.base.host: 01-widget-tree.md, 02-screens-menus.md
 dev.vfyjxf.cloudlib.api.ui.border: 11-canvas-misc.md
-dev.vfyjxf.cloudlib.api.ui.canvas: 11-canvas-misc.md
+dev.vfyjxf.cloudlib.api.ui.canvas: 11-canvas-misc.md, 18-item-badges.md
 dev.vfyjxf.cloudlib.api.ui.debug: 11-canvas-misc.md, 15-lifecycle-debug.md
 dev.vfyjxf.cloudlib.api.ui.drag: 01-widget-tree.md
 dev.vfyjxf.cloudlib.api.ui.effect: 04-styles-themes.md

@@ -23,6 +23,7 @@ Find the row whose trigger matches what you are about to do; the second column i
 | Translation-key pipeline: lang yaml to generated constants (CloudLang/NimbusLang), the cloudLang Gradle plugin, datagen lang, locale json packing | [12-lang-keygen.md](12-lang-keygen.md) |
 | Ready-made widgets (button, label, panel, slider, text field, toggle, progress, info bar, icon row, ...) with their factories, setters and events | [13-ready-widgets.md](13-ready-widgets.md) |
 | Countable cell rows (pips/LED ladder), arc ring gauges and rolling history sparklines | [17-readout-widgets.md](17-readout-widgets.md) |
+| The item count badge a slot cell draws: the `SceneCanvas` badge overload, the count label ladder, and the `CountLook`/`CountStyle` values behind `--count-style` | [18-item-badges.md](18-item-badges.md) |
 | Bar axes, lead gap and tick ladder: turning an info bar vertical or mirrored, and the pure ladder geometry helpers | [16-meter-widgets.md](16-meter-widgets.md) |
 | Widget lifecycle discipline (mount/destroy/listener/cleanup) and debugging widget state: DevTools, tree inspector, inspection properties, symptom diagnosis | [15-lifecycle-debug.md](15-lifecycle-debug.md) |
 

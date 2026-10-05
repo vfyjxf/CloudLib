@@ -164,6 +164,32 @@ class SlotGridWidgetTest {
         }
     }
 
+    @Test
+    void theCornerTabLookGrowsTheStrideToTwentyThree() {
+        try (WidgetTestScene fixture = new WidgetTestScene(200, 100)) {
+            SlotGridWidget grid = fixture.add(new SlotGridWidget(5));
+            grid.setItems(List.of(new ItemStack(Items.APPLE, 1200)));
+            fixture.stabilize();
+            assertEquals(SlotGridWidget.gridHeight(1), grid.height(), "the stock look keeps the 18px stride");
+
+            theme(".slot { --count-style: d3 }").applyTree(grid);
+            fixture.stabilize();
+
+            assertEquals(23, grid.height(), "the corner tab grows the one row");
+            assertEquals(23, grid.children().get(0).height());
+            assertEquals(23, grid.strideHeight());
+        }
+    }
+
+    @Test
+    void anExplicitStrideFeedsTheGridMath() {
+        assertEquals(23, SlotGridWidget.gridHeight(1, 23));
+        assertEquals(46, SlotGridWidget.gridHeight(2, 23));
+        assertEquals(23, SlotGridWidget.slotY(1, 23));
+        assertEquals(18, SlotGridWidget.gridHeight(1), "the default overload still reads the stock cell");
+        assertEquals(18, SlotGridWidget.slotY(1));
+    }
+
     private static Theme theme(String css) {
         return new Theme(ResourceLocation.fromNamespaceAndPath("test", "slots"), CssParser.parse(css));
     }

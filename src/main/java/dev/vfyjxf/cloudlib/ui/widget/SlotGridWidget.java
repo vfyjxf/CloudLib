@@ -35,6 +35,7 @@ public final class SlotGridWidget extends CompositeWidget<Widget> {
     private final int columns;
     private final List<SlotCell> cells = new ArrayList<>();
     private List<ItemStack> items = List.of();
+    private int lastStride = SlotCellWidget.cell;
 
     public SlotGridWidget(int columns) {
         this.columns = Math.max(1, columns);
@@ -80,7 +81,41 @@ public final class SlotGridWidget extends CompositeWidget<Widget> {
         // never consulted (a measured node is a leaf): the grid declares the
         // size its own cell geometry implies, below the theme, and the relayout
         // follows from the style write
-        defaultStyle(UIStyle.of(UIStyles.sizeOf(gridWidth(columns), gridHeight(rows()))));
+        applyGridSize();
+    }
+
+    /**
+     * The row stride the cells want — 18 by default, 23 when a {@code --count-style: d3}
+     * counts up and grows every cell. A theme that lands on the cells re-derives it
+     * through {@link SlotCellWidget#onGeometryChanged}.
+     */
+    int strideHeight() {
+        int stride = SlotCellWidget.cell;
+        for (SlotCell cell : cells) {
+            stride = Math.max(stride, cell.preferredHeight());
+        }
+        return stride;
+    }
+
+    private void applyGridSize() {
+        lastStride = strideHeight();
+        defaultStyle(UIStyle.of(UIStyles.sizeOf(gridWidth(columns), gridHeight(rows(), lastStride))));
+    }
+
+    /** A cell's look changed the stride — re-declare the grid size and relayout the subtree. */
+    private void cellGeometryChanged() {
+        if (strideHeight() == lastStride) {
+            return;
+        }
+        applyGridSize();
+        if (lifecycle().mounted()) {
+            scene().layoutTree().markDirty(nodeId());
+            for (SlotCell cell : cells) {
+                if (cell.lifecycle().mounted()) {
+                    scene().layoutTree().markDirty(cell.nodeId());
+                }
+            }
+        }
     }
 
     // endregion
@@ -98,7 +133,12 @@ public final class SlotGridWidget extends CompositeWidget<Widget> {
     }
 
     public static int gridHeight(int rows) {
-        return Math.max(1, rows) * cell;
+        return gridHeight(rows, cell);
+    }
+
+    /** The grid height at a caller-supplied cell height — the d3 stride is 23, not the stock 18. */
+    public static int gridHeight(int rows, int cellHeight) {
+        return Math.max(1, rows) * cellHeight;
     }
 
     public static int slotX(int column) {
@@ -106,7 +146,12 @@ public final class SlotGridWidget extends CompositeWidget<Widget> {
     }
 
     public static int slotY(int row) {
-        return row * cell;
+        return slotY(row, cell);
+    }
+
+    /** The y of a row at a caller-supplied cell height. */
+    public static int slotY(int row, int cellHeight) {
+        return row * cellHeight;
     }
 
     /** Which cell an index falls into — row-major. */
@@ -145,15 +190,19 @@ public final class SlotGridWidget extends CompositeWidget<Widget> {
 
         SlotCell(SlotGridWidget owner, int index) {
             super(owner, cellBounds(owner, index), true);
+            onGeometryChanged(owner::cellGeometryChanged);
         }
 
         private static Supplier<Rect> cellBounds(SlotGridWidget owner, int index) {
-            return () -> new Rect(
-                slotX(slotColumn(index, owner.columns())),
-                slotY(slotRow(index, owner.columns())),
-                cell,
-                cell
-            );
+            return () -> {
+                int stride = owner.strideHeight();
+                return new Rect(
+                    slotX(slotColumn(index, owner.columns())),
+                    slotY(slotRow(index, owner.columns()), stride),
+                    cell,
+                    stride
+                );
+            };
         }
     }
 

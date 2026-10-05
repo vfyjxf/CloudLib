@@ -1,10 +1,10 @@
 # Ready-made controls
 
-> When-to-read: you need a button, panel, slider, text field, toggle, meter or icon row that already ships — how to build, shape and listen to it.
+> When-to-read: you need a shipped button, panel, slider, text field, toggle, meter or icon row.
 
 ## Mental model
 
-The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each an ordinary tree node: build it with a static factory (a few expose a constructor), shape it with fluent setters, hand it to `addWidget`/`addChild`. Mounting, focus, listeners, dragging are doc 01's; here constructors stay private behind `create()`/`of(...)` and every setter returns the concrete type. Compound controls own `::part(name)` sub-nodes — absolute `WidgetPart.java:64`, flowed `PartNode.java:45` — painted by the stylesheet, not code.
+The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each a node: a static factory, fluent setters, `addWidget`/`addChild`. Mounting, focus, listeners, dragging are doc 01's; constructors stay behind `create()`/`of(...)`. Compound controls own `::part(name)` sub-nodes — absolute `WidgetPart.java:64`, flowed `PartNode.java:45` — painted by the stylesheet, not code.
 
 ## Packages & imports
 
@@ -36,12 +36,12 @@ The `dev.vfyjxf.cloudlib.ui.widget` package ships 26 public controls, each an or
 | `EntityPreviewWidget(Supplier<@Nullable ? extends Entity>, int width, int height[, int scale, boolean followMouse])` | entity preview | supplier re-read per frame; `scale <= 0` auto-fits (`EntityPreviewWidget.java:50,64,76`) |
 | `EntityTagWidget(LivingEntity[, @Nullable String label])` | entity tag | public constructor (`EntityTagWidget.java:23,27`) |
 | `ProgressBarWidget.create([DoubleSupplier])` | progress meter | `leftToRight`/`rightToLeft`/`topToBottom`/`bottomToTop`; supplier re-read per render (`ProgressBarWidget.java:29,67,97,113`) |
-| `InfoBarWidget.of(double\|DoubleSupplier)` / `segmented(Segment...|List<Segment>)` / `Segment.of(double[, String styleClass])` | info bar | declaration order, clipped; class per segment (`styleOk`/`styleWarn`/`styleDanger`/`styleInfo`); shape is the sheet's — `--pattern` (`none`/`stripes`/`hatch`/`dots`) in `--pattern-ink`, `--fill-bevel` for the edge, `--fill-wash` below, `--fill-rule` (`under`/`through`/`meniscus`) in `--fill-rule-ink`, `--frame-thickness` insets; axes/ticks: [16](16-meter-widgets.md) (`InfoBarWidget.java:134,144,149,170,414,509,512,515,518,521,524,527`) |
-| `HealthPlateWidget.of(LivingEntity)`; `HealthPlateWidget(DoubleSupplier,DoubleSupplier,Supplier<@Nullable Component>[, BooleanSupplier, IntSupplier])` | health plate | Neat-style: ≥52px, 4px bar, ≤3 numbers; values pulled per render; custom name italic (`HealthPlateWidget.java:67,85,115`) |
-| `IconRowWidget.items(List<ItemStack>, int max)` / `single(ItemStack)`; `SlotGridWidget(int columns)`; `ItemStripWidget()` | item cells | 18px cells at `index * cell` (strip 17px, max 9); `IconRenderMode.flat` batches the atlas sprite, `.model` the vanilla 3D renderer (`IconRowWidget.java:57,112,142`; `SlotGridWidget.java:39,60`; `ItemStripWidget.java:21,30`; `IconRenderMode.java:16`) |
+| `InfoBarWidget.of(double\|DoubleSupplier)` / `segmented(Segment...|List<Segment>)` / `Segment.of(double[, String styleClass])` | info bar | declaration order, clipped; class per segment (`styleOk`/`styleWarn`/`styleDanger`/`styleInfo`); shape is the sheet's — `--pattern` (`none`/`stripes`/`hatch`/`dots`) in `--pattern-ink`, `--fill-bevel` for the edge, `--fill-wash` below, `--fill-rule`/`--fill-rule-ink`, `--frame-thickness` insets; axes/ticks: [16](16-meter-widgets.md) (`InfoBarWidget.java:134,144,149,170,414,509,512,515,518,521,524,527`) |
+| `HealthPlateWidget.of(LivingEntity)`; `HealthPlateWidget(DoubleSupplier,DoubleSupplier,Supplier<@Nullable Component>[, BooleanSupplier, IntSupplier])` | health plate | ≥52px, 4px bar, ≤3 numbers; custom name italic (`HealthPlateWidget.java:67,85,115`) |
+| `IconRowWidget.items(List<ItemStack>, int max)` / `single(ItemStack)`; `SlotGridWidget(int columns)`; `ItemStripWidget()` | item cells | 18px cells at `index * cell` (strip 17px, max 9); `IconRenderMode.flat` batches the atlas sprite, `.model` the vanilla 3D renderer; the count badge reads `--count-style` (`d1`..`d6`; absent/unknown = vanilla) + `--count-ink`/`--count-plate`/`--count-shadow`; `d3` grows the cell to 23px, the stride with it (`IconRowWidget.java:58,65,113,143,183`; `SlotGridWidget.java:40,61,140,153`; `ItemStripWidget.java:21,30`; `IconRenderMode.java:16`; `SlotCellWidget.java:63,103,203`) |
 | `SectionHeaderWidget.of(String\|Component\|RichText)` | section header | parts `::part(title)`/`::part(rule)`; sheet `height` beats `setRuleThickness` (`SectionHeaderWidget.java:67,132,142,166`) |
 | `KVRowWidget.of(String\|Component, String\|Component\|RichText)` | kv row | parts `::part(label)`/`::part(value)`; tag pinned to `kv-row`; `labelWidth(0)` = auto (`KVRowWidget.java:46,85,166,211`) |
-| `WidgetPart.java:37,64,103` / `PartNode.java:32,45` / `SlotCellWidget.java:38,41` / `Textures.java:21,53,183` | helpers | package-private absolute/flowed sub-node, the `.slot` cell class; `WidgetPart.syncAll` re-syncs parts before children render; `NineSliceTexture`/`ImageTexture` constants (`frame`, `flat`, `inset`, `dark`, `slotBase`, `Switch.on`), some ctor defaults |
+| `WidgetPart.java:37,64,103` / `PartNode.java:32,45` / `SlotCellWidget.java:46,49` / `Textures.java:21,53,183` | helpers | absolute/flowed part, the `.slot` cell class; `WidgetPart.syncAll` re-syncs parts before children render; `NineSliceTexture`/`ImageTexture` constants (`frame`, `flat`, `inset`, `dark`, `slotBase`, `Switch.on`) |
 
 ## Minimal example
 
@@ -50,7 +50,6 @@ PanelWidget demo() {
     ColumnWidget body = ColumnWidget.create(4);
     RowWidget actions = RowWidget.create(6);
     actions.addWidget(ButtonWidget.of("Apply", () -> body.addStyleClass("applied")));
-    actions.addWidget(SpacerWidget.create());
     body.addWidget(TextFieldWidget.create().setPlaceholder("filter").onTextChanged(t -> body.addStyleClass("dirty")));
     body.addWidget(actions);
     PanelWidget panel = PanelWidget.create("Demo").setContentPadding(6);
@@ -66,12 +65,12 @@ PanelWidget demo() {
 
 ## Contracts & pitfalls
 
-- Never assume a public constructor: only `EntityTagWidget.java:23`, `EntityPreviewWidget.java:50`, `HealthPlateWidget.java:77,85`, `ItemStripWidget.java:21`, `SlotGridWidget.java:39` are public.
+- Never assume a public constructor: the table above names the few (`EntityTagWidget.java:23`, `SlotGridWidget.java:40`); the rest are behind `create()`/`of(...)`.
 - Never push a live value through a setter each frame — pass the supplier (`ProgressBarWidget.java:97`; `InfoBarWidget.java:139`; `HealthPlateWidget.java:97`): a supplied value is read per render, no relayout.
-- A setter's texture never outranks a theme (`ButtonWidget.java:212`; `ToggleWidget.java:135`): most `renderInternal`s take the resolved background, falling back only when the sheet paints none.
-- Never expect taffy to measure the item cells (`IconRowWidget.java:57`, `SlotGridWidget.java:39`, `ItemStripWidget.java:21`): they are absolute, so each widget declares its own size in a default style (`IconRowWidget.java:177`; `SlotGridWidget.java:83`).
+- A setter's texture never outranks a theme (`ButtonWidget.java:212`; `ToggleWidget.java:135`): most `renderInternal`s take the resolved background, falling back only when the sheet paints none — slot beds need undeclared `background` (`SlotCellWidget.java:216`).
+- Never expect taffy to measure the item cells (`IconRowWidget.java:58`, `SlotGridWidget.java:40`, `ItemStripWidget.java:21`): absolute, each declares its own size in a default style (`IconRowWidget.java:193`; `SlotGridWidget.java:102`) — 23px under `d3`.
 
 ## See also
 
 - [01-widget-tree.md](01-widget-tree.md) lifecycle · [03-layout.md](03-layout.md) flex · [04-styles-themes.md](04-styles-themes.md) `::part` · [05-text-lang.md](05-text-lang.md) rich text · [11-canvas-misc.md](11-canvas-misc.md) nine-slice
-- consumer wiring: `../NimbusProjection/src/main/java/dev/vfyjxf/nimbus/content/detail/`
+- consumer wiring: `nimbus/content/detail/`

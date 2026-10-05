@@ -2313,4 +2313,201 @@ public final class SceneCanvas {
     }
 
     // endregion
+
+    // region item count badge
+
+    /**
+     * Themed item decorations: the same count/durability layer as
+     * {@link #renderItemDecorations(ItemStack, int, int, String)}, with the
+     * count drawn in a look and inks a slot cell resolved from its style
+     * context. A null badge is byte-identical to the vanilla path, and every
+     * look keeps its label inside the 18px cell except d3, whose tab the cell
+     * grows to 23px for.
+     */
+    public SceneCanvas renderItemDecorations(
+        ItemStack stack,
+        int x,
+        int y,
+        @Nullable String text,
+        @Nullable CountStyle badge
+    ) {
+        if (badge == null) {
+            return renderItemDecorations(stack, x, y, text);
+        }
+        if (stack.isEmpty()) {
+            return this;
+        }
+        if (stack.isBarVisible()) {
+            int w = stack.getBarWidth();
+            int c = stack.getBarColor();
+            fill(x + 2, y + 13, 13, 2, 0xFF000000);
+            fill(x + 2, y + 13, w, 1, 0xFF000000 | c);
+        }
+        String label = text;
+        if (label == null && stack.getCount() != 1) {
+            label = ItemCountFormat.abbreviate(stack.getCount());
+        }
+        if (label == null || label.isEmpty()) {
+            return this;
+        }
+        // the count sits on a z-layer above item models (z≈150), exactly as
+        // the vanilla path does, so it survives the rendertype.text depth test
+        graphics.pose().pushPose();
+        graphics.pose().translate(0, 0, 200);
+        try {
+            paintCountBadge(label, x, y, badge);
+        } finally {
+            graphics.pose().popPose();
+        }
+        return this;
+    }
+
+    private void paintCountBadge(String label, int x, int y, CountStyle badge) {
+        int textWidth = font().width(label);
+        switch (badge.look()) {
+            case d1 -> paintVanillaPlus(label, textWidth, x, y, badge);
+            case d2 -> paintPlate(label, textWidth, x, y, badge, false);
+            case d3 -> paintTab(label, textWidth, x, y, badge);
+            case d4 -> paintPlate(label, textWidth, x, y, badge, true);
+            case d5 -> paintBanner(label, textWidth, x, y, badge, true);
+            case d6 -> paintBanner(label, textWidth, x, y, badge, false);
+        }
+    }
+
+    /** d1 — vanilla's corner, themed ink and 1px shadow, no plate. */
+    private void paintVanillaPlus(String label, int textWidth, int x, int y, CountStyle badge) {
+        CountLook look = badge.look();
+        int cellLeft = x - CountLook.iconInset;
+        int cellBottom = y - look.iconInsetY() + look.cellHeight();
+        float scale = ItemCountFormat.fitScale(textWidth, ItemCountFormat.nominalScale(label), CountLook.cellWidth);
+        int glyphsWidth = Math.round(textWidth * scale);
+        int textX = cellLeft + CountLook.cellWidth - glyphsWidth;
+        int textY = cellBottom - ItemCountFormat.glyphHeight(scale);
+        pushTransform();
+        translate(textX, textY);
+        scale(scale);
+        text(label, 1, 1, badge.shadow());
+        text(label, 0, 0, badge.ink());
+        popTransform();
+    }
+
+    /** d2 / d4 — the rounded plate behind the count, bottom-right or top-left. */
+    private void paintPlate(String label, int textWidth, int x, int y, CountStyle badge, boolean topLeft) {
+        CountLook look = badge.look();
+        int cellLeft = x - CountLook.iconInset;
+        int cellTop = y - look.iconInsetY();
+        int available = CountLook.cellWidth - 2 * CountLook.iconInset;
+        float nominal = ItemCountFormat.nominalScale(label);
+        // the plate pads to its own rung: 2px on the ≤3-glyph rung, 1px on the four-glyph one
+        boolean upperRung = nominal > 0.6f;
+        int padding = upperRung ? 2 : 1;
+        if (textWidth * nominal > available - 2 * padding) {
+            // the padding is the first thing to go; the label must stay inside
+            padding = 0;
+        }
+        float scale = ItemCountFormat.fitScale(textWidth, nominal, available);
+        int plateWidth = Math.min(available, Math.round(textWidth * scale) + 2 * padding);
+        // the plate height follows the ladder, not the fit: 7px on the ≤3-glyph rung, 6px below
+        int plateHeight = upperRung ? CountLook.tabHeight : CountLook.smallPlateHeight;
+        int plateX;
+        int plateY;
+        if (topLeft) {
+            plateX = cellLeft + CountLook.iconInset;
+            plateY = cellTop + CountLook.iconInset;
+        } else {
+            plateX = cellLeft + CountLook.cellWidth - CountLook.iconInset - plateWidth;
+            plateY = cellTop + look.cellHeight() - CountLook.iconInset - plateHeight;
+        }
+        roundedRect(plateX, plateY, plateWidth, plateHeight, 2f, badge.plate());
+        paintCenteredText(
+            label,
+            textWidth,
+            scale,
+            plateX + padding,
+            plateY,
+            plateWidth - 2 * padding,
+            plateHeight,
+            badge.ink()
+        );
+    }
+
+    /** d3 — the full-width tab under the icon, in the cell's grown height. */
+    private void paintTab(String label, int textWidth, int x, int y, CountStyle badge) {
+        CountLook look = badge.look();
+        int cellLeft = x - CountLook.iconInset;
+        int cellTop = y - look.iconInsetY();
+        int tabY = cellTop + look.cellHeight() - CountLook.tabHeight;
+        // the tab is structure, not overlay: square corners, unlike the rounded plate
+        roundedRect(
+            cellLeft,
+            tabY,
+            CountLook.cellWidth,
+            CountLook.tabHeight,
+            0f,
+            badge.plateAt(CountStyle.bannerAlpha)
+        );
+        paintCenteredText(
+            label,
+            textWidth,
+            bannerScale(label, textWidth),
+            cellLeft,
+            tabY,
+            CountLook.cellWidth,
+            CountLook.tabHeight,
+            badge.ink()
+        );
+    }
+
+    /** d5 / d6 — the full-width 7px strip flush to the cell's top or bottom edge. */
+    private void paintBanner(String label, int textWidth, int x, int y, CountStyle badge, boolean top) {
+        CountLook look = badge.look();
+        int cellLeft = x - CountLook.iconInset;
+        int cellTop = y - look.iconInsetY();
+        int bannerY = top ? cellTop : cellTop + look.cellHeight() - CountLook.tabHeight;
+        int plate = badge.plateAt(CountStyle.bannerAlpha);
+        if (top) {
+            roundedRect(cellLeft, bannerY, CountLook.cellWidth, CountLook.tabHeight, 0f, 0f, 2f, 2f, plate);
+        } else {
+            roundedRect(cellLeft, bannerY, CountLook.cellWidth, CountLook.tabHeight, 2f, 2f, 0f, 0f, plate);
+        }
+        paintCenteredText(
+            label,
+            textWidth,
+            bannerScale(label, textWidth),
+            cellLeft,
+            bannerY,
+            CountLook.cellWidth,
+            CountLook.tabHeight,
+            badge.ink()
+        );
+    }
+
+    /** A tab or banner's label scale — the plates' own 0.75/0.5 ladder, clamped down if it would overrun the strip. */
+    private static float bannerScale(String label, int textWidth) {
+        return ItemCountFormat.fitScale(textWidth, ItemCountFormat.nominalScale(label), CountLook.cellWidth - 2);
+    }
+
+    /** Draws a scaled label centred inside a box. */
+    private void paintCenteredText(
+        String label,
+        int textWidth,
+        float scale,
+        int boxX,
+        int boxY,
+        int boxWidth,
+        int boxHeight,
+        int ink
+    ) {
+        int glyphsWidth = Math.round(textWidth * scale);
+        int glyphsHeight = ItemCountFormat.glyphHeight(scale);
+        int textX = boxX + Math.max(0, (boxWidth - glyphsWidth) / 2);
+        int textY = boxY + Math.max(0, (boxHeight - glyphsHeight) / 2);
+        pushTransform();
+        translate(textX, textY);
+        scale(scale);
+        text(label, 0, 0, ink);
+        popTransform();
+    }
+
+    // endregion
 }
