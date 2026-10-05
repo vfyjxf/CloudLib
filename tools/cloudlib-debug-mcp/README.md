@@ -109,8 +109,8 @@ the repo (`.vscode/` is gitignored here):
 
 ## Tools
 
-All ten tools take an optional-argument JSON object that is mapped straight onto query parameters
-(GET) or a JSON body (POST). Every result is the raw HTTP envelope
+Each tool takes a JSON object of arguments (three of them required — see the table) that is mapped
+straight onto query parameters (GET) or a JSON body (POST). Every result is the raw HTTP envelope
 (`{schema, ok, tick, data}`) pretty-printed as text.
 
 | MCP tool | HTTP call | Arguments |
@@ -128,7 +128,12 @@ All ten tools take an optional-argument JSON object that is mapped straight onto
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
-host can look at the UI directly.
+host can look at the UI directly. The PNG file is still written either way, under
+`build/cloudlib-agent/shots/` relative to the client's working directory
+(`runs/agent/build/cloudlib-agent/shots/` for `runAgentClient`).
+
+`cloudlib_ui_tree` nodes are `{type, key, route, categories, children}`; geometry, layout and state
+flags come from `cloudlib_ui_inspect`, not the tree dump.
 
 Recommended flow: `cloudlib_health` → `cloudlib_scenes` → `cloudlib_ui_tree` →
 `cloudlib_ui_inspect` → `cloudlib_ui_screenshot`, and `cloudlib_pick_start` → poll
@@ -152,16 +157,22 @@ BASE=http://127.0.0.1:8790
 
 ```bash
 curl -s "$BASE/health" | python3 -m json.tool
-# {"schema":1,"ok":true,"tick":1234,"data":{"gameState":"in_game","currentScreen":"...","fps":120,
+# {"schema":1,"ok":true,"tick":1234,"data":{"gameState":"IN_GAME","currentScreen":"...","fps":120,
 #  "uptimeMs":45000,"server":{"port":8790}}}
 ```
+
+`gameState` is `MENU` (no world loaded), `IN_GAME` (in a world) or `OFFLINE` (no client at all).
 
 **Scenes — the `sceneRef` index used everywhere else**
 
 ```bash
 curl -s "$BASE/scenes" | python3 -m json.tool
-# [{"index":0,"kind":"screen","screenClass":"...","rootType":"...","widgetCount":42}, ...]
+# {"schema":1,"ok":true,"tick":1234,"data":{"liveScenesVersion":7,
+#  "scenes":[{"index":0,"kind":"screen","screenClass":"...","rootType":"...","widgetCount":42}, ...]}}
 ```
+
+`/scenes` returns an object, not a bare array: read `data.scenes`, and keep `data.liveScenesVersion`
+beside the index you take — an index from an older snapshot is the `STALE_SCENE` case below.
 
 **Widget tree** (use `maxDepth`/`routePrefix` for large screens)
 
@@ -170,8 +181,10 @@ curl -sG "$BASE/ui/tree" -d scene=0 -d maxDepth=3 | python3 -m json.tool
 curl -sG "$BASE/ui/tree" -d scene=0 --data-urlencode "routePrefix=Inventory#0/Panel#1" | python3 -m json.tool
 ```
 
-**Inspect one widget** — routes contain `#` and `~`, so always percent-encode them with
-`--data-urlencode`. A bare `#` starts a URL fragment and the server would never see the route.
+**Inspect one widget** — always percent-encode the route. A raw `#` starts a URL fragment and would
+hide the rest of the route from the server, and the server decodes `%XX` only: a `+` in a route is a
+literal plus, never a space. The adapter quotes every value for you; by hand use `--data-urlencode`
+(or write `%23` for `#`, `%2F` for `/`, `%2B` for `+`).
 
 ```bash
 curl -sG "$BASE/ui/inspect" \
@@ -184,7 +197,7 @@ curl -sG "$BASE/ui/inspect" \
 ```bash
 curl -sG "$BASE/ui/screenshot" -d scene=0 | python3 -m json.tool
 curl -sG "$BASE/ui/screenshot" -d scene=0 --data-urlencode "route=Inventory#0" -d pad=12 | python3 -m json.tool
-curl -sG "$BASE/ui/screenshot" -d format=base64 -o shot.json        # inline pixel data
+curl -sG "$BASE/ui/screenshot" -d format=base64 -o shot.json        # inline pixels; the PNG file is still written
 python3 -c "import json,base64;open('shot.png','wb').write(base64.b64decode(json.load(open('shot.json'))['data']['base64']))"
 ```
 
@@ -192,11 +205,20 @@ python3 -c "import json,base64;open('shot.png','wb').write(base64.b64decode(json
 
 ```bash
 curl -s -X POST "$BASE/picker/start" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+# an empty body works too:  curl -s -X POST "$BASE/picker/start"
 # user hovers (highlight) and clicks; the click does not reach the UI
 curl -s "$BASE/picker/status" | python3 -m json.tool
-# {"...","data":{"active":true,"watchedScenes":[0],"skippedScenes":[],"lastPick":{...},"history":[...]}}
+# {"...","data":{"active":true,
+#   "watchedScenes":[{"kind":"screen","rootType":"...","identityHash":123456}],
+#   "skippedScenes":[{"kind":"screen","rootType":"...","identityHash":0,"reason":"..."}],
+#   "lastPick":{"route":"...","type":"...","bounds":{...},"screenshotPath":"...","atMs":0},
+#   "history":[...]}}
 curl -s -X POST "$BASE/picker/cancel" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
 ```
+
+Arming also raises the scene's floating DevTools panel if it was closed; it covers a strip on the
+right of the screen (roughly 260 px wide, 80 % tall) and swallows clicks there until the pick, so
+aim left of it.
 
 **UI test harness**
 
@@ -225,19 +247,32 @@ The server prints its URL on the client's stdout at startup:
 cloudlib-agent http://127.0.0.1:8790
 ```
 
-and atomically writes the same information to `build/cloudlib-agent/agent-server.json`:
+and atomically writes the same information to `build/cloudlib-agent/agent-server.json`, relative to
+the client process's **working directory** — which is that run's game directory, `runs/agent` for
+`runAgentClient`. The real path is therefore:
+
+```
+CloudLib-Agent/runs/agent/build/cloudlib-agent/agent-server.json
+```
+
+The file is a small JSON object:
 
 ```json
 { "port": 8790, "pid": 12345 }
 ```
 
 If you started the client with `cloudlib.agent.port=0` (an ephemeral port) or 8790 was already
-taken, read it from that file and export it before launching the MCP host:
+taken, read the port from that file and export it before launching the MCP host:
 
 ```bash
-PORT=$(python3 -c "import json;print(json.load(open('build/cloudlib-agent/agent-server.json'))['port'])")
+PORT=$(python3 -c "import json;print(json.load(open('runs/agent/build/cloudlib-agent/agent-server.json'))['port'])")
 export CLOUDLIB_DEBUG_URL="http://127.0.0.1:$PORT"
 ```
+
+Only the in-game `/cloudlib agent server stop` deletes the file. A client that exited any other way
+— a crash, a kill, or a plain quit — leaves it behind, still naming a port nothing is listening on.
+Probe before trusting it — `curl -s http://127.0.0.1:$PORT/health` — and start a fresh client if
+that refuses.
 
 The adapter only ever talks to 127.0.0.1, matching the server's bind address.
 
@@ -255,7 +290,7 @@ The adapter only ever talks to 127.0.0.1, matching the server's bind address.
 **The tool returns `cannot reach the CloudLib agent server at http://127.0.0.1:8790
 (Connection refused)`.** Nothing is listening. Start `./gradlew runAgentClient` (or run
 `/cloudlib agent server start` in a dev client) and retry. If the client is running, it is on a
-different port — check `build/cloudlib-agent/agent-server.json` and set `CLOUDLIB_DEBUG_URL`.
+different port — check `runs/agent/build/cloudlib-agent/agent-server.json` and set `CLOUDLIB_DEBUG_URL`.
 
 **`timed out after 15s`.** The client is reachable but did not answer on the client thread: a
 modal screen, a world that is still loading, or a debugger pause. Unpause and retry; raise
@@ -268,7 +303,7 @@ Check the endpoint list above against the running build.
 bypasses proxies (`ProxyHandler({})`), because urllib otherwise honours `HTTP_PROXY` and, on
 macOS, the system proxy settings — a local Clash/VPN proxy then answers for `127.0.0.1` and you
 see the proxy's error page instead of the game. If you still see this, the port is stale and
-some other local service is answering; re-read `build/cloudlib-agent/agent-server.json`.
+some other local service is answering; re-read `runs/agent/build/cloudlib-agent/agent-server.json` and probe `GET /health` on the port it names.
 
 **`[STALE_SCENE]`.** The scene index came from an older `/scenes` snapshot and the scene list has
 since changed. Re-run `cloudlib_scenes` and use a fresh index right away.

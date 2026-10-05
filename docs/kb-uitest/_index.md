@@ -15,6 +15,7 @@ Find the row whose trigger matches what you are about to do; the second column n
 | Captures and export: framebuffer/surface readback, element crops and sequences, the SUSPECT flag, timelines, golden-image and tree-snapshot baselines | [05-capture-export.md](05-capture-export.md) |
 | Multi-process tests: `@MpScenario` segments and barriers, probe sync and fetch tolerance, the hub/orchestrator, report merging, the dist-safety rule and the server-side gametests | [06-mp-harness.md](06-mp-harness.md) |
 | Integration: mod identity and entry points, gradle wiring in both repos, isolation gates, mavenLocal publish/consume, the in-game command, CI templates, the consumer-side helper pattern | [07-integration.md](07-integration.md) |
+| Agent debug tools: the loopback HTTP debug API (health/scenes/tree/inspect/screenshot), the in-game element picker, the uitest bridge, the MCP adapter, and where its artifacts land | [08-agent-debug-tools.md](08-agent-debug-tools.md) |
 
 ## Rules the set lives by
 

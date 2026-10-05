@@ -104,3 +104,18 @@ The rest of the page needed no change:
 
 Byte accounting: 6171 → **6216** (+45). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 7 topic files,
 0 failures / 0 warnings.
+
+
+## Addendum 2026-10-05 — the routing table gained an eighth row
+
+The agent debug tooling (HTTP service, in-game picker, MCP adapter) landed as its own topic,
+`08-agent-debug-tools.md`, so this page's routing table now carries eight rows and the checker's
+density/duplication/scenario rules run over eight topic files instead of seven. The page text needed
+no other change: it states no display formula, no per-file count in prose, and its "Quality gates"
+constants (8192 B, 15 %, 8-word shingles, four roots) are untouched. `_manifest.yaml` gained the
+`dev.vfyjxf.cloudlib.uitest.agent` and `dev.vfyjxf.cloudlib.uitest.scenarios.agent` entries the new
+packages require and now maps `dev.vfyjxf.cloudlib.uitest` to both `07-integration.md` and
+`08-agent-debug-tools.md`, because `CloudLibAgentCommands` belongs to the agent surface.
+
+Byte accounting: 8233 → **9281** (+1048). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 8 topic
+files, 0 failures / 0 warnings. The new topic reports its own audit in `_review/08-agent-debug-tools.md`.
