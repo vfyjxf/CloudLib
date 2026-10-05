@@ -58,33 +58,50 @@ public final class AgentHttpScenario {
 
     public void define(ScenarioBuilder build) {
         HttpProbe probe = new HttpProbe();
-        build.guiScale(2)
-                .log("agentHttp: GET /health, /scenes and /ui/tree through the loopback transport")
-                .openScreen(() -> new AgentHttpScreen(probe))
-                .awaitScreen(AgentHttpScreen.class)
-                .checkScreen(AgentHttpScreen.class)
-                .checkExists(Selectors.byKey(buttonKey))
+        build.guiScale(2).log("agentHttp: GET /health, /scenes and /ui/tree through the loopback transport")
+                .openScreen(() -> new AgentHttpScreen(probe)).awaitScreen(AgentHttpScreen.class)
+                .checkScreen(AgentHttpScreen.class).checkExists(Selectors.byKey(buttonKey))
 
                 .action("start the agent server on an OS-chosen port", context -> probe.startServer())
-                .check("the agent server is running", AgentServers::isRunning, () -> "running=" + AgentServers.isRunning())
-                .check("the server published a bound port", () -> probe.port > 0, () -> "port=" + probe.port)
+                .check(
+                    "the agent server is running",
+                    AgentServers::isRunning,
+                    () -> "running=" + AgentServers.isRunning()
+                ).check("the server published a bound port", () -> probe.port > 0, () -> "port=" + probe.port)
 
                 .action("fire the three requests from a background thread", context -> probe.fireRequests())
                 .waitUntil("the three HTTP responses are in", probe::finished)
 
-                .check("the background thread completed without a transport failure", () -> probe.failure == null,
-                    () -> String.valueOf(probe.failure))
-                .check("/health answers the shared envelope with ok:true", () -> envelopeOk(probe.health),
-                    () -> describe(probe.health))
-                .check("/scenes answers the shared envelope with ok:true", () -> envelopeOk(probe.scenes),
-                    () -> describe(probe.scenes))
-                .check("/scenes lists at least one live scene", () -> sceneCount(probe.scenes) >= 1,
-                    () -> "scenes=" + describe(probe.scenes))
-                .check("/ui/tree?scene=0 answers the shared envelope with ok:true", () -> envelopeOk(probe.tree),
-                    () -> describe(probe.tree))
-                .check("/ui/tree?scene=0 returns the scene's root node", () -> treeScene(probe.tree) == 0
-                    && treeHasRoot(probe.tree),
-                    () -> describe(probe.tree))
+                .check(
+                    "the background thread completed without a transport failure",
+                    () -> probe.failure == null,
+                    () -> String.valueOf(probe.failure)
+                )
+                .check(
+                    "/health answers the shared envelope with ok:true",
+                    () -> envelopeOk(probe.health),
+                    () -> describe(probe.health)
+                )
+                .check(
+                    "/scenes answers the shared envelope with ok:true",
+                    () -> envelopeOk(probe.scenes),
+                    () -> describe(probe.scenes)
+                )
+                .check(
+                    "/scenes lists at least one live scene",
+                    () -> sceneCount(probe.scenes) >= 1,
+                    () -> "scenes=" + describe(probe.scenes)
+                )
+                .check(
+                    "/ui/tree?scene=0 answers the shared envelope with ok:true",
+                    () -> envelopeOk(probe.tree),
+                    () -> describe(probe.tree)
+                )
+                .check(
+                    "/ui/tree?scene=0 returns the scene's root node",
+                    () -> treeScene(probe.tree) == 0 && treeHasRoot(probe.tree),
+                    () -> describe(probe.tree)
+                )
 
                 .teardown(() -> {
                     AgentServers.stop();
@@ -99,9 +116,14 @@ public final class AgentHttpScenario {
         JsonElement schema = envelope.get("schema");
         JsonElement ok = envelope.get("ok");
         JsonElement tick = envelope.get("tick");
-        return schema != null && schema.isJsonPrimitive() && schema.getAsInt() == 1
-                && ok != null && ok.isJsonPrimitive() && ok.getAsBoolean()
-                && tick != null && tick.isJsonPrimitive()
+        return schema != null
+                && schema.isJsonPrimitive()
+                && schema.getAsInt() == 1
+                && ok != null
+                && ok.isJsonPrimitive()
+                && ok.getAsBoolean()
+                && tick != null
+                && tick.isJsonPrimitive()
                 && envelope.has("data");
     }
 
@@ -160,9 +182,7 @@ public final class AgentHttpScenario {
         private volatile @Nullable String scenes;
         private volatile @Nullable String tree;
 
-        private static final HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+        private static final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
         /** Binds the loopback transport and reads the port it landed on. */
         void startServer() {
@@ -203,9 +223,7 @@ public final class AgentHttpScenario {
 
         private String get(String path) throws Exception {
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                    .timeout(Duration.ofSeconds(10))
-                    .GET()
-                    .build();
+                    .timeout(Duration.ofSeconds(10)).GET().build();
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
             return response.body();
         }

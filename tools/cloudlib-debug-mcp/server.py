@@ -82,7 +82,8 @@ START_HINT = (
     "`./gradlew runAgentClient` in CloudLib-Agent (optionally `-PclAgentPort=<port>`), or "
     "`/cloudlib agent server start` in any dev client — then retry. The server binds 127.0.0.1 "
     "only and usually listens on 127.0.0.1:8790. If it picked another port, read "
-    "<repo>/build/cloudlib-agent/agent-server.json and point CLOUDLIB_DEBUG_URL at it."
+    "runs/agent/build/cloudlib-agent/agent-server.json under the CloudLib-Agent repo "
+    "(the file sits next to the client's working directory) and point CLOUDLIB_DEBUG_URL at it."
 )
 
 
@@ -193,7 +194,7 @@ def _request(method, path, query=None, body=None):
     url = base + path
     pairs = [(key, _qstr(value)) for key, value in (query or {}).items() if value is not None]
     if pairs:
-        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(pairs)
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(pairs, quote_via=urllib.parse.quote)
 
     data = None
     headers = {"Accept": "application/json"}
@@ -222,7 +223,7 @@ def _request(method, path, query=None, body=None):
                 "HTTP-level failure rather than a dead client. Check the path and parameters "
                 "against the HTTP contract, and the client log for a stack trace. A 502/503/504 in "
                 "particular also happens when the port is stale and another local service is "
-                "answering instead: re-read build/cloudlib-agent/agent-server.json.",
+                "answering instead: re-read runs/agent/build/cloudlib-agent/agent-server.json.",
             )
         )
     except urllib.error.URLError as exc:
@@ -504,9 +505,9 @@ TOOL_GROUPS = {
     "ui": [
         (
             "cloudlib_ui_tree",
-            "Dump the widget tree of a scene as JSON (type, key, geometry, style, state per node) "
-            "with the stable routes used by cloudlib_ui_inspect. Use maxDepth or routePrefix to keep "
-            "large trees manageable.",
+            "Dump the widget tree of a scene as JSON (type, key, route, categories, children per "
+            "node — the same shape as the harness tree snapshots) with the stable routes used by "
+            "cloudlib_ui_inspect. Use maxDepth or routePrefix to keep large trees manageable.",
             _SCHEMA_UI_TREE,
             _h_ui_tree,
         ),
@@ -520,7 +521,8 @@ TOOL_GROUPS = {
         (
             "cloudlib_ui_screenshot",
             "Screenshot the whole frame, or crop it to one widget when a route is given. Returns the "
-            "PNG size and, unless format is base64, the path on disk under build/cloudlib-agent/shots/.",
+            "PNG size and, unless format is base64, its absolute path (under the client run's "
+            "build/cloudlib-agent/shots/, i.e. runs/agent/build/... under runAgentClient).",
             _SCHEMA_UI_SCREENSHOT,
             _h_ui_screenshot,
         ),

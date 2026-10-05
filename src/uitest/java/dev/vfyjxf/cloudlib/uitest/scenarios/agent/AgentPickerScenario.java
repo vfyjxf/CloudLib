@@ -57,41 +57,62 @@ public final class AgentPickerScenario {
 
     public void define(ScenarioBuilder build) {
         PickerProbe probe = new PickerProbe();
-        build.guiScale(2)
-                .log("agentPicker: arm the element picker, pick the button and assert the artifact")
-                .openScreen(() -> new AgentPickerScreen(probe))
-                .awaitScreen(AgentPickerScreen.class)
-                .checkScreen(AgentPickerScreen.class)
-                .checkExists(Selectors.byKey(buttonKey))
+        build.guiScale(2).log("agentPicker: arm the element picker, pick the button and assert the artifact")
+                .openScreen(() -> new AgentPickerScreen(probe)).awaitScreen(AgentPickerScreen.class)
+                .checkScreen(AgentPickerScreen.class).checkExists(Selectors.byKey(buttonKey))
 
                 .action("call scenes() and locate the open screen's scene", context -> probe.readScenes())
-                .check("scenes() succeeded", () -> probe.scenes != null && probe.scenes.ok(),
-                    () -> failure(probe.scenes))
-                .action("call uiTree() and find the button's route", context -> probe.readTree())
-                .check("the tree contains the button route", () -> probe.buttonRoute != null,
-                    () -> "buttonRoute=" + probe.buttonRoute)
+                .check(
+                    "scenes() succeeded",
+                    () -> probe.scenes != null && probe.scenes.ok(),
+                    () -> failure(probe.scenes)
+                ).action("call uiTree() and find the button's route", context -> probe.readTree())
+                .check(
+                    "the tree contains the button route",
+                    () -> probe.buttonRoute != null,
+                    () -> "buttonRoute=" + probe.buttonRoute
+                )
 
                 .action("arm the picker", context -> probe.armPicker())
-                .check("pickerStart() succeeded", () -> probe.startResult != null && probe.startResult.ok(),
-                    () -> failure(probe.startResult))
-                .check("the picker watches the open screen's scene", () -> probe.watchedScenes > 0,
-                    () -> "watchedScenes=" + probe.watchedScenes)
+                .check(
+                    "pickerStart() succeeded",
+                    () -> probe.startResult != null && probe.startResult.ok(),
+                    () -> failure(probe.startResult)
+                )
+                .check(
+                    "the picker watches the open screen's scene",
+                    () -> probe.watchedScenes > 0,
+                    () -> "watchedScenes=" + probe.watchedScenes
+                )
 
                 .hover(Selectors.byKey(buttonKey))
-                .check("hovering under the picker does not press the button", () -> !probe.pressed[0],
-                    () -> "pressed=" + probe.pressed[0])
-                .click(Selectors.byKey(buttonKey))
-                .check("the picker consumed the click instead of pressing the button", () -> !probe.pressed[0],
-                    () -> "pressed=" + probe.pressed[0])
+                .check(
+                    "hovering under the picker does not press the button",
+                    () -> !probe.pressed[0],
+                    () -> "pressed=" + probe.pressed[0]
+                ).click(Selectors.byKey(buttonKey))
+                .check(
+                    "the picker consumed the click instead of pressing the button",
+                    () -> !probe.pressed[0],
+                    () -> "pressed=" + probe.pressed[0]
+                )
 
                 .waitUntil("the picker publishes a fresh pick", probe::pollPick)
-                .check("the pick reports the button type", () -> "ButtonWidget".equals(probe.pickMember("type")),
-                    () -> "type=" + probe.pickMember("type"))
-                .check("the pick reports the button's route",
+                .check(
+                    "the pick reports the button type",
+                    () -> "ButtonWidget".equals(probe.pickMember("type")),
+                    () -> "type=" + probe.pickMember("type")
+                )
+                .check(
+                    "the pick reports the button's route",
                     () -> probe.buttonRoute != null && probe.buttonRoute.equals(probe.pickMember("route")),
-                    () -> "route=" + probe.pickMember("route") + " expected=" + probe.buttonRoute)
-                .check("the pick's crop exists and is not empty", () -> probe.pickShotBytes() > 0,
-                    () -> "screenshotPath=" + probe.pickMember("screenshotPath") + " bytes=" + probe.pickShotBytes())
+                    () -> "route=" + probe.pickMember("route") + " expected=" + probe.buttonRoute
+                )
+                .check(
+                    "the pick's crop exists and is not empty",
+                    () -> probe.pickShotBytes() > 0,
+                    () -> "screenshotPath=" + probe.pickMember("screenshotPath") + " bytes=" + probe.pickShotBytes()
+                )
 
                 .teardown(() -> {
                     AgentServices.tools().pickerCancel();
@@ -166,7 +187,8 @@ public final class AgentPickerScenario {
         }
 
         /** A string member of the pick artifact, or {@code null}. */
-        @Nullable String pickMember(String member) {
+        @Nullable
+        String pickMember(String member) {
             return pick == null ? null : text(pick, member);
         }
 

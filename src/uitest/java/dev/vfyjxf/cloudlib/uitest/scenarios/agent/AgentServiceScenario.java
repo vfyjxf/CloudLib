@@ -56,16 +56,16 @@ public final class AgentServiceScenario {
 
     public void define(ScenarioBuilder build) {
         Probe probe = new Probe();
-        build.guiScale(2)
-                .log("agentService: call the agent tool service in process and assert its payloads")
-                .openScreen(() -> new AgentServiceScreen(probe))
-                .awaitScreen(AgentServiceScreen.class)
-                .checkScreen(AgentServiceScreen.class)
-                .checkExists(Selectors.byKey(buttonKey))
+        build.guiScale(2).log("agentService: call the agent tool service in process and assert its payloads")
+                .openScreen(() -> new AgentServiceScreen(probe)).awaitScreen(AgentServiceScreen.class)
+                .checkScreen(AgentServiceScreen.class).checkExists(Selectors.byKey(buttonKey))
 
                 .action("call scenes() and locate the open screen's scene", context -> probe.readScenes())
-                .check("scenes() succeeded", () -> probe.scenes != null && probe.scenes.ok(),
-                    () -> failure(probe.scenes))
+                .check(
+                    "scenes() succeeded",
+                    () -> probe.scenes != null && probe.scenes.ok(),
+                    () -> failure(probe.scenes)
+                )
                 .check(
                     "scenes() lists the open screen as a screen scene",
                     () -> probe.sceneIndex >= 0,
@@ -74,32 +74,56 @@ public final class AgentServiceScenario {
 
                 .action("call uiTree() and find the button's route", context -> probe.readTree())
                 .check("uiTree() succeeded", () -> probe.tree != null && probe.tree.ok(), () -> failure(probe.tree))
-                .check("the tree contains the button route", () -> probe.buttonRoute != null,
-                    () -> "buttonRoute=" + probe.buttonRoute)
+                .check(
+                    "the tree contains the button route",
+                    () -> probe.buttonRoute != null,
+                    () -> "buttonRoute=" + probe.buttonRoute
+                )
 
                 .action("call uiInspect() on the button", context -> probe.readInspect())
-                .check("uiInspect() succeeded", () -> probe.inspect != null && probe.inspect.ok(),
-                    () -> failure(probe.inspect))
-                .check("inspect resolves the same route the tree printed",
+                .check(
+                    "uiInspect() succeeded",
+                    () -> probe.inspect != null && probe.inspect.ok(),
+                    () -> failure(probe.inspect)
+                )
+                .check(
+                    "inspect resolves the same route the tree printed",
                     () -> probe.string(probe.inspect, "route") != null
-                        && probe.string(probe.inspect, "route").equals(probe.buttonRoute),
-                    () -> "route=" + probe.string(probe.inspect, "route") + " expected=" + probe.buttonRoute)
-                .check("inspect reports the button type", () -> "ButtonWidget".equals(probe.string(probe.inspect, "type")),
-                    () -> "type=" + probe.string(probe.inspect, "type"))
-                .check("inspect carries geometry with a positive size", () -> probe.inspectedWidth() > 0
-                    && probe.inspectedHeight() > 0,
-                    () -> "absoluteBounds=" + probe.geometry())
-                .check("inspect carries a parentRoute",
+                            && probe.string(probe.inspect, "route").equals(probe.buttonRoute),
+                    () -> "route=" + probe.string(probe.inspect, "route") + " expected=" + probe.buttonRoute
+                )
+                .check(
+                    "inspect reports the button type",
+                    () -> "ButtonWidget".equals(probe.string(probe.inspect, "type")),
+                    () -> "type=" + probe.string(probe.inspect, "type")
+                )
+                .check(
+                    "inspect carries geometry with a positive size",
+                    () -> probe.inspectedWidth() > 0 && probe.inspectedHeight() > 0,
+                    () -> "absoluteBounds=" + probe.geometry()
+                )
+                .check(
+                    "inspect carries a parentRoute",
                     () -> probe.string(probe.inspect, "parentRoute") != null,
-                    () -> "parentRoute=" + probe.string(probe.inspect, "parentRoute"))
-                .check("inspect carries a childRoutes array", () -> probe.inspectField("childRoutes") instanceof JsonArray,
-                    () -> "childRoutes=" + probe.inspectField("childRoutes"))
+                    () -> "parentRoute=" + probe.string(probe.inspect, "parentRoute")
+                )
+                .check(
+                    "inspect carries a childRoutes array",
+                    () -> probe.inspectField("childRoutes") instanceof JsonArray,
+                    () -> "childRoutes=" + probe.inspectField("childRoutes")
+                )
 
                 .action("call uiScreenshot() in path mode", context -> probe.readScreenshot())
-                .check("uiScreenshot() succeeded", () -> probe.screenshot != null && probe.screenshot.ok(),
-                    () -> failure(probe.screenshot))
-                .check("the screenshot file exists and is not empty", () -> probe.shotIsNonEmpty(),
-                    () -> "path=" + probe.string(probe.screenshot, "path") + " bytes=" + probe.shotBytes())
+                .check(
+                    "uiScreenshot() succeeded",
+                    () -> probe.screenshot != null && probe.screenshot.ok(),
+                    () -> failure(probe.screenshot)
+                )
+                .check(
+                    "the screenshot file exists and is not empty",
+                    () -> probe.shotIsNonEmpty(),
+                    () -> "path=" + probe.string(probe.screenshot, "path") + " bytes=" + probe.shotBytes()
+                )
 
                 .teardown(() -> Minecraft.getInstance().setScreen(null));
     }
@@ -164,13 +188,15 @@ public final class AgentServiceScenario {
         }
 
         /** One member of the inspect payload, or {@code null} when there is none. */
-        @Nullable JsonElement inspectField(String member) {
+        @Nullable
+        JsonElement inspectField(String member) {
             JsonObject data = data(inspect);
             return data == null ? null : data.get(member);
         }
 
         /** A string member of the inspect payload, or {@code null}. */
-        @Nullable String string(@Nullable AgentResult result, String member) {
+        @Nullable
+        String string(@Nullable AgentResult result, String member) {
             JsonObject data = data(result);
             return data == null ? null : text(data, member);
         }
