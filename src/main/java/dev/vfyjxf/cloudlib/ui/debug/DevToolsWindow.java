@@ -11,10 +11,9 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
-import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
-import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.cloudlib.ui.widget.ButtonWidget;
 import dev.vfyjxf.cloudlib.ui.widget.SpacerWidget;
+import dev.vfyjxf.taffy.geometry.FloatSize;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import org.jspecify.annotations.Nullable;
 
@@ -28,10 +27,33 @@ import java.util.function.Supplier;
  */
 final class DevToolsWindow extends WidgetGroup<Widget> {
 
-    private static final int buttonSize = 20;
-    private static final int iconSize = 12;
-    private static final int iconPad = (buttonSize - iconSize) / 2;
-    private static final int handleSize = 5;
+    /** Edge length of a toolbar button — the design token, aliased for brevity. */
+    private static final int toolSize = DebugTheme.toolSize;
+    /** Shared horizontal gap between adjacent toolbar buttons. */
+    private static final int toolGap = DebugTheme.gapTool;
+    /** Accent logo mark that closes the wordmark. */
+    private static final int logoSize = 6;
+    /** Gap between the wordmark text and its logo mark. */
+    private static final int wordmarkGap = DebugTheme.gapTool;
+    private static final String wordmarkText = "DevTools";
+    /** Below this toolbar width the wordmark steps aside for the tools. */
+    private static final int wordmarkMinWidth = 200;
+    /** Invisible corner hit box; larger than the visual grip so the grab is forgiving. */
+    private static final int handleSize = 7;
+
+    /** Popup dimensions, shared by the menu constructors and their positioning paths. */
+    private static final int dockMenuWidth = toolSize + 2 * DebugTheme.padCard;
+    private static final int dockMenuHeight = DockMode.values().length * toolSize
+            + (DockMode.values().length - 1) * DebugTheme.gapTool
+            + 2 * DebugTheme.padCard;
+    private static final int valueMenuWidth = 56;
+    private static final int scaleMenuHeight = 5 * DebugTheme.rowHeight
+            + 4 * DebugTheme.gapTool
+            + 2 * DebugTheme.padCard;
+    private static final int zoomMenuHeight = DebugOverlayImpl.zoomLevels.length * DebugTheme.rowHeight
+            + (DebugOverlayImpl.zoomLevels.length - 1) * DebugTheme.gapTool
+            + 2 * DebugTheme.padCard;
+    private static final int overflowMenuWidth = toolSize + 2 * DebugTheme.padCard;
 
     private final DebugOverlayImpl overlay;
     private final SceneHost host;
@@ -80,7 +102,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             resizeCorners.add(new ResizeCorner(corner));
         }
 
-        UIStyle base = UIStyle.of(UIStyles.sizeOf(buttonSize, buttonSize), UIStyles.flexShrink(0));
+        UIStyle base = UIStyle.of(UIStyles.sizeOf(toolSize, toolSize), UIStyles.flexShrink(0));
         pick = createPick(base);
         highlight = createHighlight(base);
         Tool refresh = createRefresh(base);
@@ -88,6 +110,11 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         zoom = createZoom(base);
         scale = createScale(base);
         tools = List.of(pick, highlight, refresh, dock, zoom, scale);
+        // Semantic grouping: [pick|highlight] [refresh] [dock] [zoom|scale].
+        // Tools are laid out flat with a uniform gap, so the head of every group
+        // after the first carries the surplus that widens its gap to gapGroup.
+        int[] leadGaps = {0, toolGap, DebugTheme.gapGroup, DebugTheme.gapGroup, DebugTheme.gapGroup, toolGap};
+        for (int i = 0; i < tools.size(); i++) tools.get(i).setLeadGap(leadGaps[i]);
         overflowMenu = new OverflowMenu(tools);
         toolBar = new ToolBar(tools, overflowMenu);
         windowFrame = new WindowFrame();
@@ -190,7 +217,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                 UIStyles.insetTop(y),
                 UIStyles.sizeOf(w, h),
                 UIStyles.flexColumn(),
-                UIStyles.padding(10)
+                UIStyles.padding(DebugTheme.padWindow)
             )
         );
 
@@ -209,9 +236,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                 UIStyles.widthOf(TaffyDimension.percent(1f)),
                 UIStyles.flexGrow(1),
                 UIStyles.minHeight(0),
-                UIStyles.flexColumn(),
-                UIStyles.padding(4, 0, 0, 0),
-                UIStyles.rowGap(2)
+                UIStyles.flexColumn()
             )
         );
 
@@ -224,13 +249,13 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         syncButtons();
     }
 
-    private VisualTexture modeTexture(DockMode mode) {
+    private static DevIcons.Icon modeIcon(DockMode mode) {
         return switch (mode) {
-            case floating -> DevToolsTextures.dockFloat;
-            case dockRight -> DevToolsTextures.dockRight;
-            case dockLeft -> DevToolsTextures.dockLeft;
-            case dockTop -> DevToolsTextures.dockTop;
-            case dockBottom -> DevToolsTextures.dockBottom;
+            case floating -> DevIcons.Icon.dockFloat;
+            case dockRight -> DevIcons.Icon.dockRight;
+            case dockLeft -> DevIcons.Icon.dockLeft;
+            case dockTop -> DevIcons.Icon.dockTop;
+            case dockBottom -> DevIcons.Icon.dockBottom;
         };
     }
 
@@ -368,7 +393,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     private Tool createPick(UIStyle base) {
         return new Tool(
             "pick",
-            DevToolsTextures.pick,
+            DevIcons.Icon.picker,
             () -> overlay.setInspectMode(!overlay.inspectMode()),
             () -> overlay.inspectMode(),
             base,
@@ -382,7 +407,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     private Tool createHighlight(UIStyle base) {
         return new Tool(
             "highlight",
-            DevToolsTextures.highlight,
+            DevIcons.Icon.highlight,
             () -> overlay.setHighlightEnabled(!overlay.highlightEnabled()),
             () -> overlay.highlightEnabled(),
             base,
@@ -394,27 +419,20 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     }
 
     private Tool createRefresh(UIStyle base) {
-        return new Tool("refresh", DevToolsTextures.refresh, () -> {
+        return new Tool("refresh", DevIcons.Icon.refresh, () -> {
             treeView.refresh();
             detailsView.refresh();
         }, null, base, null);
     }
 
     private Tool createDock(UIStyle base) {
-        return new Tool(
-            "dock",
-            DevToolsTextures.dockFloat,
-            this::toggleDockMenu,
-            () -> dockMenu.visible(),
-            base,
-            () -> {
-                VisualTexture icon = modeTexture(dockLayout.mode());
-                ((IconButton) dock.main).setIcon(icon);
-                ((IconButton) dock.overflow).setIcon(icon);
-                ((IconButton) dock.main).sync();
-                ((IconButton) dock.overflow).sync();
-            }
-        );
+        return new Tool("dock", DevIcons.Icon.dockFloat, this::toggleDockMenu, () -> dockMenu.visible(), base, () -> {
+            DevIcons.Icon icon = modeIcon(dockLayout.mode());
+            ((IconButton) dock.main).setIcon(icon);
+            ((IconButton) dock.overflow).setIcon(icon);
+            ((IconButton) dock.main).sync();
+            ((IconButton) dock.overflow).sync();
+        });
     }
 
     private Tool createZoom(UIStyle base) {
@@ -439,13 +457,13 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             dockMenu.useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.insetLeft(p.x()),
-                    UIStyles.insetTop(p.y() + buttonSize),
-                    UIStyles.sizeOf(26, 112),
+                    UIStyles.insetLeft(clampMenuX(p.x(), dockMenuWidth)),
+                    UIStyles.insetTop(clampMenuY(p.y() + toolSize, dockMenuHeight)),
+                    UIStyles.sizeOf(dockMenuWidth, dockMenuHeight),
                     UIStyles.flexColumn(),
                     UIStyles.alignItemsCenter(),
-                    UIStyles.padding(2, 0),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(DebugTheme.gapTool)
                 )
             );
             dockMenu.setVisible(true);
@@ -460,12 +478,12 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             scaleMenu.useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.insetLeft(p.x()),
-                    UIStyles.insetTop(p.y() + buttonSize),
-                    UIStyles.sizeOf(54, 120),
+                    UIStyles.insetLeft(clampMenuX(p.x(), valueMenuWidth)),
+                    UIStyles.insetTop(clampMenuY(p.y() + toolSize, scaleMenuHeight)),
+                    UIStyles.sizeOf(valueMenuWidth, scaleMenuHeight),
                     UIStyles.flexColumn(),
-                    UIStyles.padding(2, 2),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(DebugTheme.gapTool)
                 )
             );
             scaleMenu.setVisible(true);
@@ -480,16 +498,36 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             zoomMenu.useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.insetLeft(p.x()),
-                    UIStyles.insetTop(p.y() + buttonSize),
-                    UIStyles.sizeOf(54, 134),
+                    UIStyles.insetLeft(clampMenuX(p.x(), valueMenuWidth)),
+                    UIStyles.insetTop(clampMenuY(p.y() + toolSize, zoomMenuHeight)),
+                    UIStyles.sizeOf(valueMenuWidth, zoomMenuHeight),
                     UIStyles.flexColumn(),
-                    UIStyles.padding(2, 2),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(DebugTheme.gapTool)
                 )
             );
             zoomMenu.setVisible(true);
         }
+    }
+
+    /**
+     * Clamps a popup's left edge so the whole popup stays within the window frame,
+     * never hanging off the panel's left or right border.
+     */
+    private int clampMenuX(int desiredX, int menuWidth) {
+        int min = (int) dockLayout.x();
+        int max = (int) (dockLayout.x() + dockLayout.width()) - menuWidth;
+        return Math.max(min, Math.min(desiredX, Math.max(min, max)));
+    }
+
+    /**
+     * Clamps a popup's top edge so the whole popup stays within the window frame,
+     * never hanging off the panel's top or bottom border.
+     */
+    private int clampMenuY(int desiredY, int menuHeight) {
+        int min = (int) dockLayout.y();
+        int max = (int) (dockLayout.y() + dockLayout.height()) - menuHeight;
+        return Math.max(min, Math.min(desiredY, Math.max(min, max)));
     }
 
     // endregion
@@ -497,18 +535,18 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     // region inner widgets
 
     /**
-     * Pixel-icon tool button.
+     * Vector-icon tool button: a rounded chip that fills on hover, a soft accent
+     * chip while toggled, and tints its {@link DevIcons} glyph to match.
      */
     private final class IconButton extends Widget {
 
-        private VisualTexture icon;
-        private final Runnable action;
+        private DevIcons.Icon icon;
         private final @Nullable BooleanSupplier toggled;
         private boolean toggledState;
+        private boolean destructive;
 
-        IconButton(VisualTexture icon, Runnable action, @Nullable BooleanSupplier toggled) {
+        IconButton(DevIcons.Icon icon, Runnable action, @Nullable BooleanSupplier toggled) {
             this.icon = icon;
-            this.action = action;
             this.toggled = toggled;
             onMouseClick((input, clickCount, context) -> {
                 action.run();
@@ -517,7 +555,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             });
         }
 
-        void setIcon(VisualTexture icon) {
+        void setIcon(DevIcons.Icon icon) {
             this.icon = icon;
         }
 
@@ -529,33 +567,39 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             if (toggled != null) setToggled(toggled.getAsBoolean());
         }
 
+        /** Marks the button as the window's destructive action (close). */
+        void setDestructive() {
+            this.destructive = true;
+        }
+
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int w = width();
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
             if (toggledState) {
-                canvas.fill(0, 0, w, h, DebugTheme.buttonActiveBg);
+                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.accentSoft);
             } else if (hovered) {
-                canvas.fill(0, 0, w, h, DebugTheme.buttonHoverBg);
+                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.hoverFill);
             }
-            int color = toggledState ? DebugTheme.iconActive : hovered ? DebugTheme.iconHover : DebugTheme.icon;
-            if (icon == DevToolsTextures.close && hovered) color = DebugTheme.iconCloseHover;
-            canvas.color(color).texture(icon, iconPad, iconPad, iconSize, iconSize).resetColor();
+            int color = toggledState
+                    ? DebugTheme.iconActive
+                    : hovered ? (destructive ? DebugTheme.iconCloseHover : DebugTheme.iconHover) : DebugTheme.icon;
+            int iconOffset = (w - DebugTheme.devIconSize) / 2;
+            int iconY = (h - DebugTheme.devIconSize) / 2;
+            DevIcons.draw(icon, canvas, iconOffset, iconY, DebugTheme.devIconSize, color);
         }
     }
 
     /**
-     * Small text icon button (used for the guiScale value).
+     * Small text button (used for the zoom and gui-scale values).
      */
     private final class TextIconButton extends Widget {
 
-        private final Runnable action;
         private final Supplier<String> labelSupplier;
         private String label;
 
         TextIconButton(Runnable action, Supplier<String> labelSupplier) {
-            this.action = action;
             this.labelSupplier = labelSupplier;
             sync();
             onMouseClick((input, clickCount, context) -> {
@@ -575,13 +619,13 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
             if (hovered) {
-                canvas.fill(0, 0, w, h, DebugTheme.buttonHoverBg);
+                canvas.roundedRect(0, 0, w, h, DebugTheme.radiusChip, DebugTheme.hoverFill);
             }
             var font = context().font();
             int tw = font.width(label);
             int tx = (w - tw) / 2;
-            int ty = (h - font.lineHeight) / 2;
-            canvas.drawString(label, tx, ty, DebugTheme.text, false);
+            int ty = DebugTheme.textY(h, font.lineHeight);
+            canvas.drawString(label, tx, ty, DebugTheme.textPrimary, false);
         }
     }
 
@@ -593,10 +637,12 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         final UIStyle baseStyle;
         final @Nullable Runnable update;
         boolean mainHidden;
+        /** Left margin that widens this button's gap to the previous one, forming groups. */
+        int leadGap;
 
         Tool(
             String id,
-            VisualTexture icon,
+            DevIcons.Icon icon,
             Runnable action,
             @Nullable BooleanSupplier toggled,
             UIStyle baseStyle,
@@ -607,8 +653,8 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             this.update = update;
             this.main = new IconButton(icon, action, toggled);
             this.overflow = new IconButton(icon, action, toggled);
-            this.main.useStyle(baseStyle);
-            this.overflow.useStyle(baseStyle.with(UIStyles.displayNone()));
+            main.useStyle(baseStyle);
+            setOverflowVisible(false);
         }
 
         Tool(String id, Supplier<String> label, Runnable action, UIStyle baseStyle, @Nullable Runnable update) {
@@ -617,22 +663,47 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             this.update = update;
             this.main = new TextIconButton(action, label);
             this.overflow = new TextIconButton(action, label);
-            this.main.useStyle(baseStyle);
-            this.overflow.useStyle(baseStyle.with(UIStyles.displayNone()));
+            main.useStyle(baseStyle);
+            setOverflowVisible(false);
+        }
+
+        void setLeadGap(int leadGap) {
+            this.leadGap = leadGap;
+            main.useStyle(mainStyle());
+        }
+
+        /**
+         * The toolbar lays its buttons out flat with a uniform gap, so the head
+         * of a semantic group carries the surplus as a left margin. The display
+         * value is always written explicitly: {@code useStyle} accumulates, so a
+         * style that merely omits {@code display} can never undo an earlier
+         * {@code display:none}.
+         */
+        private UIStyle mainStyle() {
+            UIStyle styled = leadGap > 0 ? baseStyle.with(UIStyles.marginLeft(leadGap)) : baseStyle;
+            return styled.with(mainHidden ? UIStyles.displayNone() : UIStyles.displayFlex());
+        }
+
+        /** The overflow copy always sits flush: its column is padded by the popup. */
+        void setOverflowVisible(boolean visible) {
+            overflow.useStyle(
+                baseStyle.with(UIStyles.marginLeft(0f)).with(visible ? UIStyles.displayFlex() : UIStyles.displayNone())
+            );
+            overflow.setVisible(visible);
         }
 
         void show() {
             if (!mainHidden) return;
             mainHidden = false;
-            main.useStyle(baseStyle);
-            overflow.useStyle(baseStyle.with(UIStyles.displayNone()));
+            main.useStyle(mainStyle());
+            main.setVisible(true);
         }
 
         void hide() {
             if (mainHidden) return;
             mainHidden = true;
-            main.useStyle(baseStyle.with(UIStyles.displayNone()));
-            overflow.useStyle(baseStyle);
+            main.useStyle(mainStyle());
+            main.setVisible(false);
         }
 
         void sync() {
@@ -641,13 +712,14 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     }
 
     /**
-     * Title bar with browser-like overflow: if space is tight, extra tools are
+     * Toolbar with browser-like overflow: if space is tight, extra tools are
      * hidden behind a "..." button.
      */
     private final class ToolBar extends WidgetGroup<Widget> {
 
         private final List<Tool> tools;
         private final OverflowMenu overflowMenu;
+        private final Wordmark wordmark;
         private final IconButton moreButton;
         private final IconButton closeButton;
         private final UIStyle moreBase;
@@ -658,28 +730,38 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             this.tools = tools;
             this.overflowMenu = overflowMenu;
 
+            // The window body already carries padWindow, so the bar itself adds
+            // no horizontal padding: the wordmark and the close button sit on the
+            // same left/right edge as the tree and details views below.
             useStyle(
                 UIStyle.of(
                     UIStyles.widthOf(TaffyDimension.percent(1f)),
-                    UIStyles.heightOf(DebugTheme.titleBarHeight),
+                    UIStyles.heightOf(DebugTheme.toolbarHeight),
                     UIStyles.flexShrink(0),
                     UIStyles.flexRow(),
-                    UIStyles.alignItemsCenter(),
-                    UIStyles.padding(0, 4)
+                    UIStyles.alignItemsCenter()
                 )
             );
             setTickable(true);
 
+            wordmark = new Wordmark();
+            addWidget(wordmark);
             for (Tool tool : tools) {
                 addWidget(tool.main);
             }
 
-            moreBase = UIStyle.of(UIStyles.sizeOf(buttonSize, buttonSize), UIStyles.flexShrink(0));
-            closeBase = UIStyle.of(UIStyles.sizeOf(buttonSize, buttonSize), UIStyles.flexShrink(0));
+            // "close" sits flush against the right edge (the flex spacer above
+            // separates it from the tools); "more" keeps one tool gap so it does
+            // not touch the last visible tool when the spacer collapses.
+            moreBase = UIStyle
+                    .of(UIStyles.sizeOf(toolSize, toolSize), UIStyles.flexShrink(0), UIStyles.marginLeft(toolGap));
+            closeBase = UIStyle.of(UIStyles.sizeOf(toolSize, toolSize), UIStyles.flexShrink(0));
 
-            moreButton = new IconButton(DevToolsTextures.more, this::toggleOverflow, null);
+            moreButton = new IconButton(DevIcons.Icon.more, this::toggleOverflow, null);
             moreButton.useStyle(moreBase.with(UIStyles.displayNone()));
-            closeButton = new IconButton(DevToolsTextures.close, overlay::close, null);
+            moreButton.setVisible(false);
+            closeButton = new IconButton(DevIcons.Icon.close, overlay::close, null);
+            closeButton.setDestructive();
             closeButton.useStyle(closeBase);
 
             addWidget(SpacerWidget.create());
@@ -729,11 +811,11 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             super.tick();
             if (width() <= 0) return;
 
-            int available = width() - 8; // 4px padding each side, always room for close
-            int allFitCount = (available - buttonSize) / buttonSize;
-            boolean overflow = allFitCount < tools.size();
-            int visibleCount = overflow ? Math.max(0, (available - 2 * buttonSize) / buttonSize) : tools.size();
-            visibleCount = Math.min(visibleCount, tools.size());
+            wordmark.setShown(width() >= wordmarkMinWidth);
+
+            int available = Math.max(0, width() - leadingWidth());
+            boolean overflow = fitCount(available, false) < tools.size();
+            int visibleCount = overflow ? Math.min(fitCount(available, true), tools.size()) : tools.size();
 
             List<Tool> newHidden = new ArrayList<>();
             for (int i = 0; i < tools.size(); i++) {
@@ -747,9 +829,33 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             }
 
             hidden = newHidden;
-            moreButton.useStyle(overflow ? moreBase : moreBase.with(UIStyles.displayNone()));
+            moreButton.useStyle(moreBase.with(overflow ? UIStyles.displayFlex() : UIStyles.displayNone()));
+            moreButton.setVisible(overflow);
             moreButton.setToggled(overflowMenu.visible());
             overflowMenu.setTools(hidden);
+        }
+
+        /** Width the wordmark block claims at the left edge, or 0 while it is hidden. */
+        private int leadingWidth() {
+            if (!wordmark.shown()) return 0;
+            return context().font().width(wordmarkText) + wordmarkGap + logoSize;
+        }
+
+        /**
+         * How many leading tools fit in {@code available} px, given that the close
+         * button (and, when shown, "more") is pinned to the right edge.
+         */
+        private int fitCount(int available, boolean withMore) {
+            int remaining = available - toolSize;
+            if (withMore) remaining -= toolSize + toolGap;
+            int count = 0;
+            for (Tool t : tools) {
+                int cost = toolSize + t.leadGap;
+                if (remaining < cost) break;
+                remaining -= cost;
+                count++;
+            }
+            return count;
         }
 
         private boolean isOverAnyButton(double mx, double my) {
@@ -757,6 +863,55 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                 if (!t.mainHidden && t.main.isMouseOver(mx, my)) return true;
             }
             return moreButton.isMouseOver(mx, my) || closeButton.isMouseOver(mx, my);
+        }
+    }
+
+    /**
+     * The "DevTools" wordmark followed by the accent logo mark. Self-measuring,
+     * and hidden by the toolbar once the bar gets too narrow to spare the room.
+     */
+    private final class Wordmark extends Widget {
+
+        private final UIStyle visibleStyle;
+        private boolean shown = true;
+
+        Wordmark() {
+            visibleStyle = UIStyle.of(UIStyles.flexShrink(0), UIStyles.flexGrow(0));
+            onMount(
+                (scene, context, handle) -> scene.layoutTree().setMeasureFunc(
+                    nodeId(),
+                    (style, availableSpace) -> new FloatSize(
+                        context.font().width(wordmarkText) + wordmarkGap + logoSize,
+                        DebugTheme.toolbarHeight
+                    )
+                )
+            );
+            useStyle(visibleStyle);
+        }
+
+        boolean shown() {
+            return shown;
+        }
+
+        void setShown(boolean shown) {
+            if (this.shown == shown) return;
+            this.shown = shown;
+            useStyle(visibleStyle.with(shown ? UIStyles.displayFlex() : UIStyles.displayNone()));
+            setVisible(shown);
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            var font = context().font();
+            canvas.drawString(
+                wordmarkText,
+                0,
+                DebugTheme.textY(DebugTheme.toolbarHeight, font.lineHeight),
+                DebugTheme.textPrimary,
+                false
+            );
+            int dotY = (DebugTheme.toolbarHeight - logoSize) / 2;
+            canvas.roundedRect(font.width(wordmarkText) + wordmarkGap, dotY, logoSize, logoSize, 2, DebugTheme.accent);
         }
     }
 
@@ -778,12 +933,9 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         void setTools(List<Tool> hidden) {
             int count = 0;
             for (Tool t : allTools) {
-                if (hidden.contains(t)) {
-                    t.overflow.useStyle(t.baseStyle);
-                    count++;
-                } else {
-                    t.overflow.useStyle(t.baseStyle.with(UIStyles.displayNone()));
-                }
+                boolean shown = hidden.contains(t);
+                t.setOverflowVisible(shown);
+                if (shown) count++;
             }
             itemCount = count;
             if (count == 0) {
@@ -799,23 +951,23 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         }
 
         private void applyStyle() {
-            int h = itemCount * buttonSize + Math.max(0, itemCount - 1) * 2 + 4;
+            int h = itemCount * toolSize + Math.max(0, itemCount - 1) * toolGap + 2 * DebugTheme.padCard;
             useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.insetLeft(pos.x()),
-                    UIStyles.insetTop(pos.y() + buttonSize),
-                    UIStyles.sizeOf(buttonSize + 4, h),
+                    UIStyles.insetLeft(clampMenuX(pos.x(), overflowMenuWidth)),
+                    UIStyles.insetTop(clampMenuY(pos.y() + toolSize, h)),
+                    UIStyles.sizeOf(overflowMenuWidth, h),
                     UIStyles.flexColumn(),
-                    UIStyles.padding(2, 0),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(toolGap)
                 )
             );
         }
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.texture(Textures.flat, 0, 0, width(), height());
+            paintPopup(canvas, width(), height());
         }
     }
 
@@ -852,7 +1004,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                 double mx = input.mouseX(), my = input.mouseY();
                 // Only start drag if the click is in the border/padding area
                 // (not on the toolbar or body which have their own handlers)
-                int pad = 10;
+                int pad = DebugTheme.padWindow;
                 int w = width();
                 int h = height();
                 boolean inBorder = mx < pad || my < pad || mx > w - pad || my > h - pad;
@@ -877,14 +1029,26 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int w = width();
             int h = height();
 
-            // Draw the NineSlice frame as the window background.
-            canvas.texture(Textures.frame, 0, 0, w, h);
+            // Shadow first, then the card, the header band and the separator; the
+            // hairline border is stroked last so it also edges the header.
+            canvas.shadow(0, 0, w, h, DebugTheme.radiusWindow, 0f, 6f, DebugTheme.panelShadow);
+            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusWindow, DebugTheme.panelBg);
 
-            // Separator line between the title bar (toolbar) and the body below.
-            int innerX = 10;
-            int innerW = w - 20;
-            int sepY = 10 + DebugTheme.titleBarHeight;
-            canvas.fill(innerX, sepY, innerW, 1, DebugTheme.titleSeparator);
+            int headerH = DebugTheme.padWindow + DebugTheme.toolbarHeight;
+            canvas.roundedRect(
+                0,
+                0,
+                w,
+                headerH,
+                DebugTheme.radiusWindow,
+                DebugTheme.radiusWindow,
+                0,
+                0,
+                DebugTheme.panelHeaderBg
+            );
+            canvas.fill(0, headerH, w, 1, DebugTheme.titleSeparator);
+
+            canvas.roundedRect(0, 0, w, h, DebugTheme.radiusWindow, 0, 1f, DebugTheme.panelBorder);
         }
     }
 
@@ -919,8 +1083,11 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int w = width();
             int h = height();
-            int lineY = h / 2;
-            canvas.fill(0, lineY, w, 1, hovered || splitting ? DebugTheme.accent : DebugTheme.titleSeparator);
+            int grip = DebugTheme.splitterGrip;
+            int gripX = (w - grip) / 2;
+            int gripY = (h - grip) / 2;
+            int color = hovered || splitting ? DebugTheme.accent : DebugTheme.textFaint;
+            DevIcons.draw(DevIcons.Icon.grip, canvas, gripX, gripY, grip, color);
         }
     }
 
@@ -1047,25 +1214,25 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
 
         DockMenu() {
             for (DockMode mode : DockMode.values()) {
-                IconButton btn = new IconButton(modeTexture(mode), () -> setDockMode(mode), null);
-                btn.useStyle(UIStyle.of(UIStyles.sizeOf(buttonSize, buttonSize), UIStyles.flexShrink(0)));
+                IconButton btn = new IconButton(modeIcon(mode), () -> setDockMode(mode), null);
+                btn.useStyle(UIStyle.of(UIStyles.sizeOf(toolSize, toolSize), UIStyles.flexShrink(0)));
                 addWidget(btn);
             }
             useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.sizeOf(26, 112),
+                    UIStyles.sizeOf(dockMenuWidth, dockMenuHeight),
                     UIStyles.flexColumn(),
                     UIStyles.alignItemsCenter(),
-                    UIStyles.padding(2, 0),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(toolGap)
                 )
             );
         }
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.texture(Textures.flat, 0, 0, width(), height());
+            paintPopup(canvas, width(), height());
         }
     }
 
@@ -1080,32 +1247,23 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                     overlay.setGuiScale(value);
                     closeAllMenus();
                 });
-                btn.setTextColor(DebugTheme.text);
-                btn.setTextShadow(false);
-                btn.setColors(DebugTheme.windowBg, DebugTheme.buttonHoverBg, DebugTheme.rowSelectedBg);
-                btn.useStyle(
-                    UIStyle.of(
-                        UIStyles.widthOf(TaffyDimension.percent(1f)),
-                        UIStyles.heightOf(20),
-                        UIStyles.flexShrink(0)
-                    )
-                );
+                styleMenuItem(btn);
                 addWidget(btn);
             }
             useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.sizeOf(54, 120),
+                    UIStyles.sizeOf(valueMenuWidth, scaleMenuHeight),
                     UIStyles.flexColumn(),
-                    UIStyles.padding(2, 2),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(toolGap)
                 )
             );
         }
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.texture(Textures.flat, 0, 0, width(), height());
+            paintPopup(canvas, width(), height());
         }
     }
 
@@ -1119,32 +1277,52 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
                     zoom.sync();
                     closeAllMenus();
                 });
-                btn.setTextColor(DebugTheme.text);
-                btn.setTextShadow(false);
-                btn.setColors(DebugTheme.windowBg, DebugTheme.buttonHoverBg, DebugTheme.rowSelectedBg);
-                btn.useStyle(
-                    UIStyle.of(
-                        UIStyles.widthOf(TaffyDimension.percent(1f)),
-                        UIStyles.heightOf(20),
-                        UIStyles.flexShrink(0)
-                    )
-                );
+                styleMenuItem(btn);
                 addWidget(btn);
             }
             useStyle(
                 UIStyle.of(
                     UIStyles.positionAbsolute(),
-                    UIStyles.sizeOf(54, 134),
+                    UIStyles.sizeOf(valueMenuWidth, zoomMenuHeight),
                     UIStyles.flexColumn(),
-                    UIStyles.padding(2, 2),
-                    UIStyles.rowGap(2)
+                    UIStyles.padding(DebugTheme.padCard),
+                    UIStyles.rowGap(toolGap)
                 )
             );
         }
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.texture(Textures.flat, 0, 0, width(), height());
+            paintPopup(canvas, width(), height());
         }
+    }
+
+    /** A menu row: transparent at rest so the popup card shows through, washed on hover. */
+    private static void styleMenuItem(ButtonWidget btn) {
+        btn.setTextColor(DebugTheme.textPrimary);
+        btn.setTextShadow(false);
+        btn.setColors(0x00000000, DebugTheme.hoverFill, DebugTheme.accentSoft);
+        btn.useStyle(
+            UIStyle.of(
+                UIStyles.widthOf(TaffyDimension.percent(1f)),
+                UIStyles.heightOf(DebugTheme.rowHeight),
+                UIStyles.flexShrink(0)
+            )
+        );
+    }
+
+    /** Paints a floating popup surface: drop shadow, raised card and hairline edge. */
+    private static void paintPopup(SceneCanvas canvas, int width, int height) {
+        canvas.shadow(0, 0, width, height, DebugTheme.radiusCard, 0f, 4f, DebugTheme.panelShadow);
+        canvas.roundedRect(
+            0,
+            0,
+            width,
+            height,
+            DebugTheme.radiusCard,
+            DebugTheme.panelElevatedBg,
+            1f,
+            DebugTheme.panelBorder
+        );
     }
 }

@@ -1,15 +1,12 @@
 package dev.vfyjxf.cloudlib.ui.debug;
 
-import dev.vfyjxf.cloudlib.api.math.Insets;
-
 /**
- * Computes the DevTools panel bounds and the remaining canvas insets for each
- * dock mode and for the floating window.
+ * Computes the DevTools panel bounds for each dock mode and for the floating
+ * window.
  */
 final class DockLayout {
 
     private DockMode mode = DockMode.floating;
-    private boolean minimized;
 
     private int screenW;
     private int screenH;
@@ -46,14 +43,6 @@ final class DockLayout {
         } else {
             clampDockSize();
         }
-    }
-
-    boolean minimized() {
-        return mode == DockMode.floating && minimized;
-    }
-
-    void setMinimized(boolean minimized) {
-        this.minimized = minimized;
     }
 
     void setScreenSize(int w, int h) {
@@ -113,30 +102,7 @@ final class DockLayout {
 
     // endregion
 
-    // region canvas insets (gui-scaled space)
-
-    Insets canvasInsets() {
-        if (mode == DockMode.floating) {
-            return Insets.zero;
-        }
-        int w = (int) panelW();
-        int h = (int) panelH();
-        return switch (mode) {
-            case dockRight -> new Insets(0, w, 0, 0);
-            case dockLeft -> new Insets(0, 0, 0, w);
-            case dockTop -> new Insets(h, 0, 0, 0);
-            case dockBottom -> new Insets(0, 0, h, 0);
-            default -> Insets.zero;
-        };
-    }
-
-    // endregion
-
     // region resize
-
-    boolean isResizing() {
-        return resizing;
-    }
 
     void startResize(double mouseX, double mouseY) {
         resizing = true;
@@ -161,21 +127,6 @@ final class DockLayout {
 
     void endResize() {
         resizing = false;
-    }
-
-    boolean hitResizeHandle(double mouseX, double mouseY) {
-        if (mode == DockMode.floating) return false;
-        float x = x();
-        float y = y();
-        float w = width();
-        float h = height();
-        return switch (mode) {
-            case dockRight -> mouseX >= x && mouseX <= x + 4 && mouseY >= y && mouseY <= y + h;
-            case dockLeft -> mouseX >= x + w - 4 && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
-            case dockBottom -> mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + 4;
-            case dockTop -> mouseX >= x && mouseX <= x + w && mouseY >= y + h - 4 && mouseY <= y + h;
-            default -> false;
-        };
     }
 
     // endregion

@@ -7,9 +7,10 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
  * iconography.
  * <p>
  * Every icon is a small piece of procedural geometry painted straight onto a
- * {@link SceneCanvas} in a single tint colour, replacing the white-on-transparent
- * PNG sprites that the overlay shipped with (the {@code DevToolsTextures} icon
- * set, which is retired once every call site has migrated).
+ * {@link SceneCanvas} in a single tint colour. It replaced the white-on-transparent
+ * PNG sprites the overlay originally shipped with — the {@code DevToolsTextures}
+ * icon set and its {@code textures/gui/devtools} PNGs, both retired once every
+ * call site had migrated here.
  * <p>
  * <strong>Design grid.</strong> Each glyph is authored on a 14x14 grid with a
  * 1px safety margin, a 1.5px stroke and the origin at the box's top-left corner
