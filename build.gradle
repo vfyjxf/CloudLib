@@ -96,6 +96,17 @@ neoForge {
             systemProperty 'cloudlib.dump', 'true'
         }
 
+        // the agent debug tooling run: a plain client that also loads the dev-only cloudlibuitest
+        // mod (see harnessRuns below), so its /cloudlib agent ... commands and the HTTP debug server
+        // are present. The server starts itself off -Dcloudlib.agent.server, binding 127.0.0.1 on
+        // -Dcloudlib.agent.port (-PclAgentPort, default 8790). Dev-only; not for production players.
+        agentClient {
+            client()
+            gameDirectory = project.file('runs/agent')
+            systemProperty 'cloudlib.agent.server', 'true'
+            systemProperty 'cloudlib.agent.port', project.findProperty('clAgentPort')?.toString() ?: '8790'
+        }
+
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
             logLevel = org.slf4j.event.Level.DEBUG
@@ -108,9 +119,9 @@ neoForge {
             sourceSet(sourceSets.main)
         }
         // the dev-only UI test harness, a mod of its own: only the harness runs (clientTests,
-        // mpServer, mpClientA, mpClientB) load it, and the jar task never sees it. Its mods.toml,
-        // mixin config and @Mod entry point come from uitestModEntry, so a harness run gets code and
-        // definition from one mod folder.
+        // mpServer, mpClientA, mpClientB, gameTestServer, agentClient) load it, and the jar task never
+        // sees it. Its mods.toml, mixin config and @Mod entry point come from uitestModEntry, so a
+        // harness run gets code and definition from one mod folder.
         cloudlibuitest {
             sourceSet(sourceSets.uitestMod)
             sourceSet(sourceSets.uitestModEntry)
@@ -138,7 +149,8 @@ neoForge {
 // the ordinary runs load the plain library, the harness runs additionally load the dev-only
 // cloudlibuitest mod, and no run ever loads the unit-test composition. The game-test server counts
 // as a harness run: its cloudlibuitest game tests (the MP scenario dist gate) only exist there.
-def harnessRuns = ['clientTests', 'mpServer', 'mpClientA', 'mpClientB', 'gameTestServer'] as Set
+// agentClient counts too: the agent debug service is harness code and only exists in that mod.
+def harnessRuns = ['clientTests', 'mpServer', 'mpClientA', 'mpClientB', 'gameTestServer', 'agentClient'] as Set
 def cloudlibMod = neoForge.mods.getByName(project.mod_id.toString())
 def cloudlibUiTestMod = neoForge.mods.getByName('cloudlibuitest')
 neoForge.runs.configureEach { run ->

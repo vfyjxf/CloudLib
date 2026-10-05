@@ -1,0 +1,303 @@
+# cloudlib-debug-mcp
+
+A Model Context Protocol (MCP) adapter for the CloudLib in-game UI debugger.
+
+It is a single, dependency-free Python 3 script (`server.py`, stdlib only) that speaks MCP over
+stdio and proxies every call to the dev-only agent HTTP server running inside a Minecraft client.
+That gives an MCP host — kimi-code, Cursor, Claude Desktop, anything else — first-class tools for
+reading the live CloudLib UI tree, inspecting single widgets, taking screenshots, letting a human
+click the element they mean, and driving the UI test harness.
+
+```
+MCP host ──stdio JSON-RPC──► server.py ──HTTP JSON──► cloudlibuitest mod (in-game)
+                                                      127.0.0.1:8790, dev-only
+```
+
+The HTTP side is the frozen contract from the agent-tools plan, section 4. This adapter adds no
+behaviour of its own: each tool maps its arguments onto one request and returns the JSON envelope.
+
+## Requirements
+
+- Python 3.8+ (tested with the system `python3`); standard library only, nothing to install.
+- A running client with the harness mod loaded — i.e. the `agentClient` run:
+
+```bash
+cd CloudLib-Agent
+./gradlew runAgentClient                 # boots a dev client and starts the server on 8790
+./gradlew runAgentClient -PclAgentPort=8791   # if 8790 is taken
+```
+
+The in-game equivalent, for a client you already have open, is `/cloudlib agent server start`.
+The server binds 127.0.0.1 only.
+
+## Registering it with an MCP host
+
+Use an absolute path to `server.py`; hosts do not expand `~` or relative paths reliably. The
+`env` block is optional (the URL below is also the default) but it is what you change when the
+server picked a non-default port.
+
+### Generic JSON (the `mcpServers` shape most hosts accept)
+
+```json
+{
+  "mcpServers": {
+    "cloudlib-debug": {
+      "command": "python3",
+      "args": ["/absolute/path/to/CloudLib-Agent/tools/cloudlib-debug-mcp/server.py"],
+      "env": { "CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790" }
+    }
+  }
+}
+```
+
+### kimi-code
+
+Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
+
+```json
+{
+  "mcpServers": {
+    "cloudlib-debug": {
+      "command": "/usr/bin/python3",
+      "args": ["/Users/you/ProjectDir/CloudMods-Inworld/CloudLib-Agent/tools/cloudlib-debug-mcp/server.py"],
+      "env": { "CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790" }
+    }
+  }
+}
+```
+
+Restart the host (or reload its MCP servers) and the ten `cloudlib_*` tools appear.
+
+### Cursor
+
+Project config `.cursor/mcp.json` (or the user-level `~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "cloudlib-debug": {
+      "command": "python3",
+      "args": ["/absolute/path/to/CloudLib-Agent/tools/cloudlib-debug-mcp/server.py"]
+    }
+  }
+}
+```
+
+Note: keep `.cursor/` out of the CloudLib-Agent repo — it is not tracked there.
+
+### Claude Desktop
+
+`~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) — same `mcpServers`
+shape as the generic snippet. Restart Claude Desktop after editing.
+
+### VS Code (Copilot / MCP)
+
+VS Code uses a `servers` key instead of `mcpServers`; put this in your user profile rather than
+the repo (`.vscode/` is gitignored here):
+
+```json
+{
+  "servers": {
+    "cloudlib-debug": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["/absolute/path/to/CloudLib-Agent/tools/cloudlib-debug-mcp/server.py"]
+    }
+  }
+}
+```
+
+## Tools
+
+All ten tools take an optional-argument JSON object that is mapped straight onto query parameters
+(GET) or a JSON body (POST). Every result is the raw HTTP envelope
+(`{schema, ok, tick, data}`) pretty-printed as text.
+
+| MCP tool | HTTP call | Arguments |
+| --- | --- | --- |
+| `cloudlib_health` | `GET /health` | — |
+| `cloudlib_scenes` | `GET /scenes` | — |
+| `cloudlib_ui_tree` | `GET /ui/tree` | `scene` (required), `maxDepth`, `routePrefix` |
+| `cloudlib_ui_inspect` | `GET /ui/inspect` | `scene` (required), `route` (required) |
+| `cloudlib_ui_screenshot` | `GET /ui/screenshot` | `scene`, `route`, `pad`, `format` (`path`\|`base64`) |
+| `cloudlib_pick_start` | `POST /picker/start` | — |
+| `cloudlib_pick_status` | `GET /picker/status` | — |
+| `cloudlib_pick_cancel` | `POST /picker/cancel` | — |
+| `cloudlib_uitest_run` | `POST /uitest/run` | `selection` (required) |
+| `cloudlib_uitest_report` | `GET /uitest/report` | — |
+
+`cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
+content block (the giant base64 string is elided from the JSON text block) so a vision-capable
+host can look at the UI directly.
+
+Recommended flow: `cloudlib_health` → `cloudlib_scenes` → `cloudlib_ui_tree` →
+`cloudlib_ui_inspect` → `cloudlib_ui_screenshot`, and `cloudlib_pick_start` → poll
+`cloudlib_pick_status` → `cloudlib_pick_cancel` when you need a human to point at an element.
+
+### Error behaviour
+
+Never a crash: a transport failure, a non-200 status, a non-JSON body, or a game-side `ok=false`
+envelope all come back as an MCP tool error (`isError: true`) whose text explains the reason and
+what to do next (usually "start `runAgentClient` first").
+
+## curl recipes
+
+Every endpoint the adapter uses, directly. `BASE` is the agent server root.
+
+```bash
+BASE=http://127.0.0.1:8790
+```
+
+**Health — is the client up?**
+
+```bash
+curl -s "$BASE/health" | python3 -m json.tool
+# {"schema":1,"ok":true,"tick":1234,"data":{"gameState":"in_game","currentScreen":"...","fps":120,
+#  "uptimeMs":45000,"server":{"port":8790}}}
+```
+
+**Scenes — the `sceneRef` index used everywhere else**
+
+```bash
+curl -s "$BASE/scenes" | python3 -m json.tool
+# [{"index":0,"kind":"screen","screenClass":"...","rootType":"...","widgetCount":42}, ...]
+```
+
+**Widget tree** (use `maxDepth`/`routePrefix` for large screens)
+
+```bash
+curl -sG "$BASE/ui/tree" -d scene=0 -d maxDepth=3 | python3 -m json.tool
+curl -sG "$BASE/ui/tree" -d scene=0 --data-urlencode "routePrefix=Inventory#0/Panel#1" | python3 -m json.tool
+```
+
+**Inspect one widget** — routes contain `#` and `~`, so always percent-encode them with
+`--data-urlencode`. A bare `#` starts a URL fragment and the server would never see the route.
+
+```bash
+curl -sG "$BASE/ui/inspect" \
+     -d scene=0 \
+     --data-urlencode "route=Inventory#0/Panel#1/Button#0~1" | python3 -m json.tool
+```
+
+**Screenshot** — whole frame, or cropped to an element
+
+```bash
+curl -sG "$BASE/ui/screenshot" -d scene=0 | python3 -m json.tool
+curl -sG "$BASE/ui/screenshot" -d scene=0 --data-urlencode "route=Inventory#0" -d pad=12 | python3 -m json.tool
+curl -sG "$BASE/ui/screenshot" -d format=base64 -o shot.json        # inline pixel data
+python3 -c "import json,base64;open('shot.png','wb').write(base64.b64decode(json.load(open('shot.json'))['data']['base64']))"
+```
+
+**Picker** — let a human click the element they mean
+
+```bash
+curl -s -X POST "$BASE/picker/start" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+# user hovers (highlight) and clicks; the click does not reach the UI
+curl -s "$BASE/picker/status" | python3 -m json.tool
+# {"...","data":{"active":true,"watchedScenes":[0],"skippedScenes":[],"lastPick":{...},"history":[...]}}
+curl -s -X POST "$BASE/picker/cancel" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+```
+
+**UI test harness**
+
+```bash
+curl -s -X POST "$BASE/uitest/run" -H 'Content-Type: application/json' \
+     -d '{"selection":"group:smoke"}' | python3 -m json.tool
+curl -s "$BASE/uitest/report" | python3 -m json.tool     # totals + per-scenario status + file path
+```
+
+**Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cloudlib_health","arguments":{}}}' \
+  | python3 CloudLib-Agent/tools/cloudlib-debug-mcp/server.py
+```
+
+## Port discovery
+
+The server prints its URL on the client's stdout at startup:
+
+```
+cloudlib-agent http://127.0.0.1:8790
+```
+
+and atomically writes the same information to `build/cloudlib-agent/agent-server.json`:
+
+```json
+{ "port": 8790, "pid": 12345 }
+```
+
+If you started the client with `cloudlib.agent.port=0` (an ephemeral port) or 8790 was already
+taken, read it from that file and export it before launching the MCP host:
+
+```bash
+PORT=$(python3 -c "import json;print(json.load(open('build/cloudlib-agent/agent-server.json'))['port'])")
+export CLOUDLIB_DEBUG_URL="http://127.0.0.1:$PORT"
+```
+
+The adapter only ever talks to 127.0.0.1, matching the server's bind address.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CLOUDLIB_DEBUG_URL` | `http://127.0.0.1:8790` | Agent server base URL. A missing scheme is assumed to be `http://`. |
+| `CLOUDLIB_DEBUG_TIMEOUT` | `15` | Per-request timeout in seconds. |
+| `CLOUDLIB_DEBUG_MAX_CHARS` | `500000` | Soft cap on one tool's text block; longer payloads are truncated with a marker. |
+| `CLOUDLIB_DEBUG_MCP_DEBUG` | unset | Set to `1` to log every request/response to stderr. |
+
+## Troubleshooting
+
+**The tool returns `cannot reach the CloudLib agent server at http://127.0.0.1:8790
+(Connection refused)`.** Nothing is listening. Start `./gradlew runAgentClient` (or run
+`/cloudlib agent server start` in a dev client) and retry. If the client is running, it is on a
+different port — check `build/cloudlib-agent/agent-server.json` and set `CLOUDLIB_DEBUG_URL`.
+
+**`timed out after 15s`.** The client is reachable but did not answer on the client thread: a
+modal screen, a world that is still loading, or a debugger pause. Unpause and retry; raise
+`CLOUDLIB_DEBUG_TIMEOUT` if the first frame is genuinely slow.
+
+**`HTTP 404`.** The server version is older than the adapter: that path does not exist yet.
+Check the endpoint list above against the running build.
+
+**`HTTP 502` / odd bodies from a port you expected to be the game.** The adapter deliberately
+bypasses proxies (`ProxyHandler({})`), because urllib otherwise honours `HTTP_PROXY` and, on
+macOS, the system proxy settings — a local Clash/VPN proxy then answers for `127.0.0.1` and you
+see the proxy's error page instead of the game. If you still see this, the port is stale and
+some other local service is answering; re-read `build/cloudlib-agent/agent-server.json`.
+
+**`[STALE_SCENE]`.** The scene index came from an older `/scenes` snapshot and the scene list has
+since changed. Re-run `cloudlib_scenes` and use a fresh index right away.
+
+**`[ROUTE_NOT_FOUND]`.** The route no longer matches. Re-read the tree with `cloudlib_ui_tree`
+and copy the route verbatim (including `#index` and `~n` collision suffixes).
+
+**`[NOT_RUNNING]` / `[TIMEOUT]` from the game side.** The HTTP layer answered but the client
+thread did not; same advice as the timeout case above.
+
+**The tool is missing from `tools/list`.** The host did not load the server: check the absolute
+path in the config, that `python3` is on the host's `PATH` (use an absolute interpreter path if
+not), and that the config JSON is valid. The stdio recipe above isolates the adapter from the host.
+
+**Truncated tree output.** Set `maxDepth` or `routePrefix` on `cloudlib_ui_tree`, or raise
+`CLOUDLIB_DEBUG_MAX_CHARS`.
+
+**Nothing on stdout looks like a reply.** By design: the adapter writes only protocol messages to
+stdout and all diagnostics to stderr. Set `CLOUDLIB_DEBUG_MCP_DEBUG=1` to watch the HTTP traffic.
+
+## Extending with `jvm.*` / `world.*` subtools
+
+`server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy. Future
+subsystems (`jvm` for attach/profiler work, `world` for block/entity/NBT queries) are added by
+appending a group and its handlers there — `tools/list` and `tools/call` pick them up
+automatically, and the HTTP side stays under the same served namespace (`/jvm/*`, `/world/*`).
+The module docstring has the three-step recipe.
+
+## Files
+
+- `server.py` — the whole adapter (stdlib only).
+- `README.md` — this file.
