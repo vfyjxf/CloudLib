@@ -57,31 +57,6 @@
     /* a section header's rule */
     --rule:        color(#A8B0B8FF);
 
-    /* ---- devtools ---- */
-    /* The inspector panel's token set, read java-side through one StyleVar lens
-       per property. An undeclared token is not a hole: each lens carries this
-       same dark board as its code-side fallback, so the overlay paints the
-       inspector look whether or not a theme declares any of them. Redefine a
-       token here (or on .devtools, the class the overlay root carries) to
-       restyle that surface. */
-    --devtools-panel-bg:            color(#16191EF2);
-    --devtools-panel-header-bg:     color(#1E232BF2);
-    --devtools-panel-elevated-bg:   color(#262B34F2);
-    --devtools-panel-border:        color(#FFFFFF2E);
-    --devtools-panel-border-strong: color(#FFFFFF46);
-    --devtools-text:                color(#E8EAEDFF);
-    --devtools-text-dim:            color(#9AA0A6FF);
-    --devtools-text-faint:          color(#6B7280FF);
-    --devtools-accent:              color(#4F8CFFFF);
-    --devtools-accent-soft:         color(#4F8CFF26);
-    --devtools-hover:               color(#FFFFFF14);
-    --devtools-close-hover:         color(#FF6B6BFF);
-    --devtools-chip-bg:             color(#FFFFFF1F);
-    --devtools-section-label:       color(#8A93A6FF);
-    --devtools-value-string:        color(#E5A663FF);
-    --devtools-value-number:        color(#7EC7A8FF);
-    --devtools-value-bool:          color(#82A8FFFF);
-
     /* ---- buttons ---- */
     --btn:        nine-slice("cloudlib:gui/button/base", 4, 14, 16);
     --btn-hover:  nine-slice("cloudlib:gui/button/hover", 4, 14, 15);
@@ -298,3 +273,9 @@ kv-row {
 }
 kv-row::part(label) { color: var(--text-dim); }
 kv-row::part(value) { color: var(--text); }
+
+/* ---------- devtools ---------- */
+
+.devtools-window { background: var(--window); }
+.devtools-card   { background: var(--panel); }
+.devtools-menu   { background: var(--panel-flat); }

@@ -379,3 +379,17 @@ gone — panels, menus, chips and cards are square `fill` + 1px
 details `:48,156,281`, `DevIcons :45,60`, `DebugTheme :26`. Runtime
 evidence: `group:agenttools` 4/4 PASS on the square UI, zero css-parse
 errors in the client log, pixel probes match the css values exactly.
+
+## Addendum — 2026-10-06 — pixel icons and the stock oreui theme
+
+Second user pass: the vector strokes read wrong at 4x zoom and the
+custom `--devtools-*` palette was still a private look. DevIcons is now
+fourteen hand-drawn 9x9 pixel grids rendered at integer scale only
+(one canvas unit per inked cell, never resampled); DebugTheme's lenses
+retarget the stock theme vocabulary (`--text/--text-dim/--accent/
+--accent-dim/--danger/--rule/--bar-warn/--ok/--bar-info`) plus texture
+lenses (`--window/--panel/--panel-flat/--panel-inset/--btn-hover`), the
+`--devtools-*` root block is gone, and window/menus/cards/selected rows
+paint the theme's own nine-slices (verified live: header and body read
+#C6C6C6 from `--window`). Row anchors refreshed; `group:agenttools`
+4/4 stays green.

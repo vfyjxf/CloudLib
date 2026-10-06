@@ -13,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.widget.ButtonWidget;
 import dev.vfyjxf.cloudlib.ui.widget.SpacerWidget;
 import dev.vfyjxf.taffy.geometry.FloatSize;
@@ -541,14 +542,48 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     // region inner widgets
 
     /**
-     * Reads a {@link DebugTheme} colour token through its lens. Every lens carries
-     * the dark board as its fallback, so an undeclared {@code --devtools-*} still
+     * Reads a {@link DebugTheme} colour token through its lens. Every colour lens
+     * carries its own fallback, so a property the theme does not declare still
      * paints; the null check only unbinds the nullable result of
      * {@code style().var(lens)}.
      */
     private static int ink(StyleContext style, StyleVar<Integer> lens) {
         Integer value = style.var(lens);
         return value == null ? 0 : value;
+    }
+
+    /**
+     * Reads a {@link DebugTheme} material token through its lens. A texture lens has
+     * no fallback: {@code null} means the theme declares no such surface, and the
+     * draw site paints its own fallback rather than guessing one.
+     */
+    private static @Nullable VisualTexture inkTex(StyleContext style, StyleVar<VisualTexture> lens) {
+        return style.var(lens);
+    }
+
+    /**
+     * Paints a button chip's face: nothing at rest, a wash under the pointer, and the
+     * themed hover-button surface while toggled — falling back to the soft accent
+     * fill when the theme declares no such material.
+     */
+    private static void paintChipFace(
+        StyleContext style,
+        SceneCanvas canvas,
+        int width,
+        int height,
+        boolean hovered,
+        boolean toggled
+    ) {
+        if (toggled) {
+            VisualTexture chip = inkTex(style, DebugTheme.chipHoverTextureVar);
+            if (chip != null && !chip.isEmpty()) {
+                canvas.texture(chip, 0, 0, width, height);
+            } else {
+                canvas.fill(0, 0, width, height, ink(style, DebugTheme.accentSoftVar));
+            }
+        } else if (hovered) {
+            canvas.fill(0, 0, width, height, ink(style, DebugTheme.hoverVar));
+        }
     }
 
     /**
@@ -594,11 +629,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int w = width();
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
-            if (toggledState) {
-                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.accentSoftVar));
-            } else if (hovered) {
-                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.hoverVar));
-            }
+            paintChipFace(style(), canvas, w, h, hovered, toggledState);
             int color = toggledState
                     ? ink(style(), DebugTheme.textVar)
                     : hovered
@@ -637,9 +668,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int w = width();
             int h = height();
             boolean hovered = isMouseOver(mouseX, mouseY);
-            if (hovered) {
-                canvas.fill(0, 0, w, h, ink(style(), DebugTheme.hoverVar));
-            }
+            paintChipFace(style(), canvas, w, h, hovered, false);
             var font = context().font();
             int tw = font.width(label);
             int tx = (w - tw) / 2;
@@ -950,6 +979,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         private int itemCount;
 
         OverflowMenu(List<Tool> allTools) {
+            addStyleClass("devtools-menu");
             this.allTools = allTools;
             for (Tool t : allTools) addWidget(t.overflow);
             setVisible(false);
@@ -997,11 +1027,17 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     }
 
     /**
-     * Title bar, body and background of the floating / docked panel.
+     * The floating / docked window chrome. The {@code --window} nine-slice carries
+     * the body and its own title bar, so the frame paints no band of its own; only
+     * the toolbar's lower hairline — and, when the theme declares no window material,
+     * a hairline outline in its place — is drawn on top.
      */
     private final class WindowFrame extends WidgetGroup<Widget> {
 
         WindowFrame() {
+            // The theme's own selector for the window chrome; the explicit draw below
+            // is the primary path and this rule is the double-insured fallback.
+            addStyleClass("devtools-window");
             addWidget(toolBar);
 
             WidgetGroup<Widget> body = new WidgetGroup<>();
@@ -1054,15 +1090,17 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
             int w = width();
             int h = height();
 
-            // Square chrome: the body, the header band and the separator, with the
-            // hairline border stroked last so it also edges the header.
-            canvas.fill(0, 0, w, h, ink(style(), DebugTheme.panelBgVar));
+            // The window material carries the body and its title bar. With no
+            // material declared, leave the body transparent and outline it.
+            VisualTexture window = inkTex(style(), DebugTheme.windowTextureVar);
+            if (window != null && !window.isEmpty()) {
+                canvas.texture(window, 0, 0, w, h);
+            } else {
+                canvas.strokeRect(0, 0, w, h, ink(style(), DebugTheme.panelBorderVar), 1);
+            }
 
             int headerH = DebugTheme.padWindow + DebugTheme.toolbarHeight;
-            canvas.fill(0, 0, w, headerH, ink(style(), DebugTheme.panelHeaderBgVar));
             canvas.fill(0, headerH, w, 1, ink(style(), DebugTheme.panelBorderVar));
-
-            canvas.strokeRect(0, 0, w, h, ink(style(), DebugTheme.panelBorderVar), 1);
         }
     }
 
@@ -1229,6 +1267,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     private final class DockMenu extends WidgetGroup<Widget> {
 
         DockMenu() {
+            addStyleClass("devtools-menu");
             for (DockMode mode : DockMode.values()) {
                 IconButton btn = new IconButton(modeIcon(mode), () -> setDockMode(mode), null);
                 btn.useStyle(UIStyle.of(UIStyles.sizeOf(toolSize, toolSize), UIStyles.flexShrink(0)));
@@ -1255,6 +1294,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     private final class ScaleMenu extends WidgetGroup<Widget> {
 
         ScaleMenu() {
+            addStyleClass("devtools-menu");
             String[] labels = {"Auto", "1", "2", "3", "4"};
             int[] values = {0, 1, 2, 3, 4};
             for (int i = 0; i < labels.length; i++) {
@@ -1286,6 +1326,7 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     private final class ZoomMenu extends WidgetGroup<Widget> {
 
         ZoomMenu() {
+            addStyleClass("devtools-menu");
             for (float value : DebugOverlayImpl.zoomLevels) {
                 String label = Float.toString(value).replaceAll("\\.0$", "") + "x";
                 ButtonWidget btn = ButtonWidget.of(label, () -> {
@@ -1328,9 +1369,16 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         );
     }
 
-    /** Paints a floating popup surface: a raised square card with a hairline edge. */
+    /**
+     * Paints a floating popup surface from the flat panel material. With no material
+     * declared, leave it transparent and outline it in the theme's rule colour.
+     */
     private static void paintPopup(StyleContext style, SceneCanvas canvas, int width, int height) {
-        canvas.fill(0, 0, width, height, ink(style, DebugTheme.panelElevatedBgVar));
-        canvas.strokeRect(0, 0, width, height, ink(style, DebugTheme.panelBorderVar), 1);
+        VisualTexture flat = inkTex(style, DebugTheme.flatTextureVar);
+        if (flat != null && !flat.isEmpty()) {
+            canvas.texture(flat, 0, 0, width, height);
+        } else {
+            canvas.strokeRect(0, 0, width, height, ink(style, DebugTheme.panelBorderVar), 1);
+        }
     }
 }

@@ -13,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -63,8 +64,6 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
     private static final int filterRowHeight = 20;
     private static final int filterFieldHeight = 18;
-    /** Edge length of the magnifier drawn in the filter row's left gutter. */
-    private static final int searchIconSize = 10;
     /** Left gutter kept clear for the magnifier, ahead of the field's own text padding. */
     private static final int searchIconInset = 20;
     /** Recessed plate behind the filter field, darker than the panel it sits on. */
@@ -304,6 +303,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         private String crumb = "";
 
         SummaryCard() {
+            addStyleClass("devtools-card");
             useStyle(UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.flexShrink(0)));
         }
 
@@ -338,7 +338,10 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 return;
             }
 
-            canvas.fill(0, 0, w, h, ink(style(), DebugTheme.panelElevatedBgVar));
+            VisualTexture panel = style().var(DebugTheme.panelTextureVar);
+            if (panel != null) {
+                canvas.texture(panel, 0, 0, w, h);
+            }
 
             int left = DebugTheme.padCard;
             int right = w - DebugTheme.padCard;
@@ -420,14 +423,19 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.fill(0, 0, width(), height(), filterFill);
+            VisualTexture inset = style().var(DebugTheme.insetTextureVar);
+            if (inset != null) {
+                canvas.texture(inset, 0, 0, width(), height());
+            } else {
+                canvas.fill(0, 0, width(), height(), filterFill);
+            }
             canvas.strokeRect(0, 0, width(), height(), ink(style(), DebugTheme.panelBorderVar));
             DevIcons.draw(
                 DevIcons.Icon.search,
                 canvas,
                 6,
-                (height() - searchIconSize) / 2,
-                searchIconSize,
+                (height() - DebugTheme.devIconSize) / 2,
+                DebugTheme.devIconSize,
                 ink(style(), DebugTheme.textFaintVar)
             );
         }
@@ -440,6 +448,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     private static final class Card extends WidgetGroup<Widget> {
 
         Card() {
+            addStyleClass("devtools-card");
             useStyle(
                 UIStyle.of(
                     UIStyles.flexColumn(),
@@ -452,7 +461,10 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            canvas.fill(0, 0, width(), height(), ink(style(), DebugTheme.panelElevatedBgVar));
+            VisualTexture panel = style().var(DebugTheme.panelTextureVar);
+            if (panel != null) {
+                canvas.texture(panel, 0, 0, width(), height());
+            }
         }
     }
 

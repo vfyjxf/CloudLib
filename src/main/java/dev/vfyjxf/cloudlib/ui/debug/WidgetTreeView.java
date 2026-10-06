@@ -11,6 +11,7 @@ import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.style.TaffyDimension;
@@ -31,7 +32,7 @@ import static dev.vfyjxf.cloudlib.api.ui.effect.UIEffects.scrollable;
  */
 final class WidgetTreeView extends WidgetGroup<Widget> {
 
-    /** Edge length of the per-row expand chevron, centred in the row's indent column. */
+    /** Hit-box edge of the per-row expand chevron; the glyph itself is drawn at {@link DebugTheme#devIconSize}. */
     private static final int arrowSize = 8;
 
     private final DebugOverlayImpl overlay;
@@ -229,7 +230,12 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int h = height();
             if (isSelected) {
-                canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.accentSoftVar));
+                VisualTexture chip = style().var(DebugTheme.chipHoverTextureVar);
+                if (chip != null) {
+                    canvas.texture(chip, 0, 0, width(), h);
+                } else {
+                    canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.accentSoftVar));
+                }
                 canvas.fill(0, 0, 2, h, ink(style(), DebugTheme.accentVar));
             } else if (hovered) {
                 canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.hoverVar));
@@ -253,7 +259,7 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
                     canvas,
                     arrowX,
                     arrowY,
-                    arrowSize,
+                    DebugTheme.devIconSize,
                     arrowColor
                 );
             }
