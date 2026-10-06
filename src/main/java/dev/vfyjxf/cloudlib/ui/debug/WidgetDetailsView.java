@@ -338,7 +338,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 return;
             }
 
-            VisualTexture panel = style().var(DebugTheme.panelTextureVar);
+            VisualTexture panel = style().var(DebugTheme.flatTextureVar);
             if (panel != null) {
                 canvas.texture(panel, 0, 0, w, h);
             }
@@ -461,7 +461,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            VisualTexture panel = style().var(DebugTheme.panelTextureVar);
+            VisualTexture panel = style().var(DebugTheme.flatTextureVar);
             if (panel != null) {
                 canvas.texture(panel, 0, 0, width(), height());
             }
@@ -530,7 +530,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             if (hovered) {
-                canvas.fill(0, 0, width(), height(), ink(style(), DebugTheme.hoverVar));
+                canvas.fill(0, 0, width(), height(), DebugTheme.wash(ink(style(), DebugTheme.hoverVar), 0x14));
             }
             var font = Minecraft.getInstance().font;
             int y = DebugTheme.textY(propLineHeight, font.lineHeight);

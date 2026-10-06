@@ -32,8 +32,8 @@ import static dev.vfyjxf.cloudlib.api.ui.effect.UIEffects.scrollable;
  */
 final class WidgetTreeView extends WidgetGroup<Widget> {
 
-    /** Hit-box edge of the per-row expand chevron; the glyph itself is drawn at {@link DebugTheme#devIconSize}. */
-    private static final int arrowSize = 8;
+    /** Hit-box and draw edge of the per-row expand arrow; the sprite is 10x10. */
+    private static final int arrowSize = 10;
 
     private final DebugOverlayImpl overlay;
     private final ScrollState scrollState;
@@ -230,15 +230,10 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int h = height();
             if (isSelected) {
-                VisualTexture chip = style().var(DebugTheme.chipHoverTextureVar);
-                if (chip != null) {
-                    canvas.texture(chip, 0, 0, width(), h);
-                } else {
-                    canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.accentSoftVar));
-                }
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(ink(style(), DebugTheme.accentVar), 0x26));
                 canvas.fill(0, 0, 2, h, ink(style(), DebugTheme.accentVar));
             } else if (hovered) {
-                canvas.fill(0, 0, width(), h, ink(style(), DebugTheme.hoverVar));
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(ink(style(), DebugTheme.accentVar), 0x14));
             }
 
             // indent guides, each aligned with the arrow centre of the ancestor row it belongs to
@@ -253,15 +248,18 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
             if (hasChildren) {
                 int arrowX = arrowLeft();
                 int arrowY = (h - arrowSize) / 2;
-                int arrowColor = hovered ? ink(style(), DebugTheme.accentVar) : ink(style(), DebugTheme.textDimVar);
-                DevIcons.draw(
-                    isExpanded ? DevIcons.Icon.chevronDown : DevIcons.Icon.chevronRight,
-                    canvas,
-                    arrowX,
-                    arrowY,
-                    DebugTheme.devIconSize,
-                    arrowColor
-                );
+                int arrowColor = hovered || isSelected
+                        ? ink(style(), DebugTheme.accentVar)
+                        : ink(style(), DebugTheme.textDimVar);
+                VisualTexture arrow = style().var(isExpanded ? DebugTheme.arrowDownVar : DebugTheme.arrowRightVar);
+                if (arrow != null && !arrow.isEmpty()) {
+                    canvas.color(arrowColor);
+                    canvas.texture(arrow, arrowX, arrowY, arrowSize, arrowSize);
+                    canvas.resetColor();
+                } else {
+                    // theme declares no arrow sprite: draw a small solid triangle in its place
+                    drawFallbackArrow(canvas, isExpanded, arrowX, arrowY, arrowSize, arrowColor);
+                }
             }
 
             int nameColor = node.visible() ? ink(style(), DebugTheme.textVar) : ink(style(), DebugTheme.textFaintVar);
@@ -284,9 +282,26 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
             );
         }
 
-        /** Left edge of the row's expand chevron, centred in the row's indent column. */
+        /** Left edge of the row's expand arrow, centred in the row's indent column. */
         private int arrowLeft() {
             return depth * DebugTheme.rowIndent + (DebugTheme.rowIndent - arrowSize) / 2;
+        }
+
+        /**
+         * A solid triangle painted in {@code size}px bands, used only when the theme
+         * declares no {@code --icon-arrow-*} sprite: down-pointing while expanded,
+         * right-pointing while collapsed, filling the same box the sprite would.
+         */
+        private static void drawFallbackArrow(SceneCanvas canvas, boolean expanded, int x, int y, int size, int color) {
+            int steps = size / 2;
+            for (int step = 0; step < steps; step++) {
+                int span = size - 2 * step;
+                if (expanded) {
+                    canvas.fill(x + step, y + step * 2, span, 2, color);
+                } else {
+                    canvas.fill(x + step * 2, y + step, 2, span, color);
+                }
+            }
         }
     }
 }

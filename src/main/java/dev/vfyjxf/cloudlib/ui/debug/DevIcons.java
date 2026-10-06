@@ -3,7 +3,7 @@ package dev.vfyjxf.cloudlib.ui.debug;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 
 /**
- * Hand-drawn pixel icon set for the DevTools overlay.
+ * Hand-drawn pixel icon set for the DevTools overlay: twelve glyphs.
  * <p>
  * Every glyph is a 9x9 character grid: {@code '#'} is one solid cell of ink and
  * {@code '.'} is empty, one string per row from the top down and one character per
@@ -19,6 +19,10 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
  * no vector stroke anywhere in this class; the earlier {@code DevToolsTextures} icon
  * set, its {@code textures/gui/devtools} PNGs and the line-drawn glyphs all retired
  * once every call site migrated to these grids.
+ * <p>
+ * The tree's expand arrows are <em>not</em> here: they are 10x10 theme sprites
+ * ({@code --icon-arrow-down} / {@code --icon-arrow-right}), drawn straight from the
+ * style sheet so the theme owns their shape (see {@code WidgetTreeView}).
  */
 public final class DevIcons {
 
@@ -35,7 +39,7 @@ public final class DevIcons {
 
     /** The glyphs the overlay draws. */
     public enum Icon {
-        chevronDown, chevronRight, picker, highlight, refresh, dockFloat, dockRight, dockLeft, dockTop, dockBottom, more, close, search, grip
+        picker, highlight, refresh, dockFloat, dockRight, dockLeft, dockTop, dockBottom, more, close, search, grip
     }
 
     /**
@@ -82,8 +86,6 @@ public final class DevIcons {
     /** The stored cells of {@code icon}, one string per row — the table {@link #draw} reads. */
     private static String[] gridOf(Icon icon) {
         return switch (icon) {
-            case chevronDown -> chevronDownGrid;
-            case chevronRight -> chevronRightGrid;
             case picker -> pickerGrid;
             case highlight -> highlightGrid;
             case refresh -> refreshGrid;
@@ -121,43 +123,17 @@ public final class DevIcons {
         return padded;
     }
 
-    /** A right-pointing chevron, vertex right. */
-    private static final String[] chevronRightGrid = cells(
-        "..##.....",
-        "...##....",
-        "....##...",
-        ".....##..",
-        "......##.",
-        ".....##..",
-        "....##...",
-        "...##....",
-        "..##....."
-    );
-
-    /** A down-pointing chevron, vertex down. */
-    private static final String[] chevronDownGrid = cells(
-        "##.....##",
-        "##.....##",
-        ".##...##.",
-        ".##...##.",
-        "..##.##..",
-        "..##.##..",
-        "...###...",
-        ".........",
-        "........."
-    );
-
-    /** The cursor pointer: a filled arrowhead with its short handle. */
+    /** The pick cursor: a crosshair, four arms around an open centre. */
     private static final String[] pickerGrid = cells(
-        "#........",
-        "##.......",
-        "###......",
-        "####.....",
-        "#####....",
-        "######...",
-        "#######..",
-        "##.####..",
-        ".#......."
+        "....#....",
+        "....#....",
+        "....#....",
+        ".........",
+        "####.####",
+        ".........",
+        "....#....",
+        "....#....",
+        "....#...."
     );
 
     /** The viewfinder frame: four corner blocks around a centre dot. */

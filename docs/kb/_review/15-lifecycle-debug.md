@@ -393,3 +393,15 @@ lenses (`--window/--panel/--panel-flat/--panel-inset/--btn-hover`), the
 paint the theme's own nine-slices (verified live: header and body read
 #C6C6C6 from `--window`). Row anchors refreshed; `group:agenttools`
 4/4 stays green.
+
+## Addendum — 2026-10-06 — arrows from the theme, dark ink, wash states
+
+Third pass: the hand-drawn chevrons read poorly and light text on the
+light `--window` chrome clashed. Tree expand arrows now draw the theme's
+own `--icon-arrow-down/right` sprites (10x10, tinted dim/accent, solid
+triangle fallback when unset); the picker glyph became a crosshair;
+chip/row hover and toggled/selected states derive translucent washes
+from `--accent` (`DebugTheme.wash`) instead of borrowing button
+textures; text flips to the theme's dark ink (`--text-on-accent`,
+`--text-dim-strong`) and cards unify on `--panel-flat`. Anchors:
+DevIcons :41,61; DebugTheme :36. `group:agenttools` 4/4 green.

@@ -14,6 +14,14 @@ import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
  * that declares nothing. DevTools is therefore restyled by editing the theme, not this
  * package.
  * <p>
+ * OreUI's light look is the reference frame: its panels are a light grey, so the
+ * inspector's text is a dark ink ({@code --text-on-accent}, the token OreUI pairs with
+ * the accent) and its muted tiers resolve to {@code --text-dim-strong}. Selection,
+ * hover and active states are never an opaque accent fill here — a flat cyan block on
+ * a light panel reads as a hole — so consumers derive a wash from the accent with
+ * {@link #wash}, keeping the accent hue at a low alpha that lets the panel show
+ * through.
+ * <p>
  * A colour lens always resolves to an int; a texture lens resolves to {@code null}
  * when the theme declares no such property, and the caller skips the fill rather than
  * painting a guess.
@@ -22,7 +30,8 @@ import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
  * plain ints and live on a <strong>4px grid</strong> — every spacing and control size
  * is a multiple of 4 (the exception, the box-model band widths, is a diagram measure
  * rather than a padding token). Pixel iconography is the sibling {@link DevIcons}
- * class.
+ * class; the tree's expand arrows are theme sprites read through the two
+ * {@code --icon-arrow-*} lenses below.
  */
 final class DebugTheme {
 
@@ -30,29 +39,29 @@ final class DebugTheme {
 
     // region colours (theme-declared)
 
-    /** {@code --text} — primary body text. */
-    static final StyleVar<Integer> textVar = StyleVar.color("--text").orElse(0xFFF4F4F4);
+    /** {@code --text-on-accent} — primary body text, the dark ink OreUI puts on light panels. */
+    static final StyleVar<Integer> textVar = StyleVar.color("--text-on-accent").orElse(0xFF10141A);
 
-    /** {@code --text-dim} — secondary text: labels, property names, readable-but-muted values. */
-    static final StyleVar<Integer> textDimVar = StyleVar.color("--text-dim").orElse(0xFFA8B0B8);
+    /** {@code --text-dim-strong} — secondary text: labels, property names, readable-but-muted values. */
+    static final StyleVar<Integer> textDimVar = StyleVar.color("--text-dim-strong").orElse(0xFF4E575F);
 
     /** {@code --text-dim-strong} — placeholders, timestamps and empty-state hints. */
     static final StyleVar<Integer> textFaintVar = StyleVar.color("--text-dim-strong").orElse(0xFF4E575F);
 
-    /** {@code --accent} — selection, focus rings and active controls. */
+    /** {@code --accent} — selection, focus rings and active controls; consumers wash it rather than filling solid. */
     static final StyleVar<Integer> accentVar = StyleVar.color("--accent").orElse(0xFF5BC0EB);
 
-    /** {@code --accent-dim} — the accent at low alpha, for selection fills and soft active states. */
-    static final StyleVar<Integer> accentSoftVar = StyleVar.color("--accent-dim").orElse(0x665BC0EB);
+    /** {@code --accent} — the accent a consumer washes with {@link #wash} for soft active states. */
+    static final StyleVar<Integer> accentSoftVar = StyleVar.color("--accent").orElse(0xFF5BC0EB);
 
-    /** {@code --accent-dim} — the wash laid over any surface under the pointer. */
-    static final StyleVar<Integer> hoverVar = StyleVar.color("--accent-dim").orElse(0x665BC0EB);
+    /** {@code --accent} — the accent a consumer washes with {@link #wash} for the surface under the pointer. */
+    static final StyleVar<Integer> hoverVar = StyleVar.color("--accent").orElse(0xFF5BC0EB);
 
     /** {@code --danger} — the destructive hover of the window close button. */
     static final StyleVar<Integer> closeHoverVar = StyleVar.color("--danger").orElse(0xFFE05252);
 
-    /** {@code --text-dim} — section and group heading text. */
-    static final StyleVar<Integer> sectionLabelVar = StyleVar.color("--text-dim").orElse(0xFFA8B0B8);
+    /** {@code --text-dim-strong} — section and group heading text. */
+    static final StyleVar<Integer> sectionLabelVar = StyleVar.color("--text-dim-strong").orElse(0xFF4E575F);
 
     /** {@code --bar-warn} — string values in the property inspector. */
     static final StyleVar<Integer> valueStringVar = StyleVar.color("--bar-warn").orElse(0xFFE0A93B);
@@ -73,17 +82,17 @@ final class DebugTheme {
     /** {@code --window} — the window chrome; {@code null} when the theme declares no texture. */
     static final StyleVar<VisualTexture> windowTextureVar = StyleVar.texture("--window");
 
-    /** {@code --panel} — a card or raised surface; {@code null} when the theme declares no texture. */
-    static final StyleVar<VisualTexture> panelTextureVar = StyleVar.texture("--panel");
-
-    /** {@code --panel-flat} — a flush surface without the panel's edge, such as the overflow menu. */
+    /** {@code --panel-flat} — a flush surface without the panel's edge, such as a card or the overflow menu. */
     static final StyleVar<VisualTexture> flatTextureVar = StyleVar.texture("--panel-flat");
 
     /** {@code --panel-inset} — a recessed surface, such as a field well. */
     static final StyleVar<VisualTexture> insetTextureVar = StyleVar.texture("--panel-inset");
 
-    /** {@code --btn-hover} — the button face a hovered chip wears. */
-    static final StyleVar<VisualTexture> chipHoverTextureVar = StyleVar.texture("--btn-hover");
+    /** {@code --icon-arrow-down} — the expanded-row disclosure arrow, a 10x10 theme sprite. */
+    static final StyleVar<VisualTexture> arrowDownVar = StyleVar.texture("--icon-arrow-down");
+
+    /** {@code --icon-arrow-right} — the collapsed-row disclosure arrow, a 10x10 theme sprite. */
+    static final StyleVar<VisualTexture> arrowRightVar = StyleVar.texture("--icon-arrow-right");
 
     // endregion
 
@@ -148,6 +157,22 @@ final class DebugTheme {
     static final int bmContentMin = 16;
 
     // endregion
+
+    /**
+     * Derives a wash from {@code argb}: the RGB channels are kept and the alpha byte is
+     * replaced with {@code alpha}.
+     * <p>
+     * Selection, hover and active states on OreUI's light panels are the accent at low
+     * alpha, never an opaque fill — this is the one place that arithmetic lives, so
+     * every consumer derives its wash the same way from the resolved {@link #accentVar}.
+     *
+     * @param argb  the source colour whose RGB is kept
+     * @param alpha the replacement alpha byte, {@code 0-255}
+     * @return {@code argb}'s RGB with {@code alpha} as its alpha byte
+     */
+    public static int wash(int argb, int alpha) {
+        return (argb & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+    }
 
     /**
      * Vertically centres a single text line of {@code lineHeight} inside a box

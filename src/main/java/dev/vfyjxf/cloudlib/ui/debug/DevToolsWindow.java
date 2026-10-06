@@ -562,9 +562,10 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
     }
 
     /**
-     * Paints a button chip's face: nothing at rest, a wash under the pointer, and the
-     * themed hover-button surface while toggled — falling back to the soft accent
-     * fill when the theme declares no such material.
+     * Paints a button chip's face: nothing at rest, a low-alpha accent wash under the
+     * pointer, and — while toggled — a stronger accent wash ringed by a 1px accent
+     * stroke. The accent is read through its lens and washed rather than filled
+     * opaque, so the light panel stays visible through every state.
      */
     private static void paintChipFace(
         StyleContext style,
@@ -574,21 +575,21 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         boolean hovered,
         boolean toggled
     ) {
+        int accent = ink(style, DebugTheme.accentVar);
         if (toggled) {
-            VisualTexture chip = inkTex(style, DebugTheme.chipHoverTextureVar);
-            if (chip != null && !chip.isEmpty()) {
-                canvas.texture(chip, 0, 0, width, height);
-            } else {
-                canvas.fill(0, 0, width, height, ink(style, DebugTheme.accentSoftVar));
-            }
+            canvas.fill(0, 0, width, height, DebugTheme.wash(accent, 0x40));
+            canvas.strokeRect(0, 0, width, height, accent, 1);
         } else if (hovered) {
-            canvas.fill(0, 0, width, height, ink(style, DebugTheme.hoverVar));
+            canvas.fill(0, 0, width, height, DebugTheme.wash(accent, 0x24));
         }
     }
 
     /**
-     * Vector-icon tool button: a chip that fills on hover, a soft accent chip
-     * while toggled, and tints its {@link DevIcons} glyph to match.
+     * Vector-icon tool button: a transparent chip that takes an accent wash while
+     * hovered and a ringed accent wash while toggled, and tints its {@link DevIcons}
+     * glyph to stay legible on either — {@code textDimVar} at rest, {@code textVar}
+     * under the pointer and while toggled, {@code closeHoverVar} for the window's
+     * destructive close button.
      */
     private final class IconButton extends Widget {
 
@@ -1354,12 +1355,16 @@ final class DevToolsWindow extends WidgetGroup<Widget> {
         }
     }
 
-    /** A menu row: transparent at rest so the popup card shows through, washed on hover. */
+    /** A menu row: transparent at rest so the popup card shows through, washed on hover and press. */
     private static void styleMenuItem(ButtonWidget btn) {
         StyleContext style = btn.style();
         btn.setTextColor(ink(style, DebugTheme.textVar));
         btn.setTextShadow(false);
-        btn.setColors(0x00000000, ink(style, DebugTheme.hoverVar), ink(style, DebugTheme.accentSoftVar));
+        btn.setColors(
+            0x00000000,
+            DebugTheme.wash(ink(style, DebugTheme.hoverVar), 0x14),
+            DebugTheme.wash(ink(style, DebugTheme.accentSoftVar), 0x26)
+        );
         btn.useStyle(
             UIStyle.of(
                 UIStyles.widthOf(TaffyDimension.percent(1f)),
