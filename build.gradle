@@ -113,6 +113,9 @@ neoForge {
             jvmArgument 'jdk.attach,jdk.jdi'
             jvmArgument "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:${clAgentDebugPort}"
             systemProperty 'cloudlib.debug.jdwpPort', clAgentDebugPort
+            // The playbook drill: -PclPractice=true makes the client swap the title screen for the
+            // deliberately-broken practice screen on its first tick there (DebugPracticeOpener).
+            systemProperty 'cloudlib.agent.practice', (project.findProperty('clPractice') ?: 'false').toString()
         }
 
         configureEach {

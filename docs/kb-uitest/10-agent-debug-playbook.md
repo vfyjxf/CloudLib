@@ -58,3 +58,4 @@ The reference conversation is `scenario:cloudlib.agentDebug`.
 
 - [08-agent-debug-tools.md](08-agent-debug-tools.md) the HTTP/picker/MCP surface · [09-agent-jvm-debugger.md](09-agent-jvm-debugger.md) the debugger and tracker internals · [02-scenario-dsl.md](02-scenario-dsl.md) turning a found bug into a pinned scenario.
 - MCP tooling for the same routes (`cloudlib_ui_*`, `cloudlib_world_*`, `cloudlib_debug_*`): `tools/cloudlib-debug-mcp/README.md`.
+- A drill fixture for practising this escalation: `runAgentClient -PclPractice=true` swaps the menu for the deliberately-broken `DebugPracticeScreen` (a stale counter) via `DebugPracticeOpener`; the defect is intentional and must not be fixed.

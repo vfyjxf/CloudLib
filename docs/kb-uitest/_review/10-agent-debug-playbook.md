@@ -34,3 +34,23 @@ the layer topics hold them).
 
 **trustworthy** — all routes named resolve in 08/09's tables, the one scenario token resolves,
 0 CJK, 5646/8192 bytes, `kb_check.py` PASS 10 files / 0 failures / 0 warnings at writing.
+
+## Addendum 2026-10-10 — the drill fixture and its first live exercise
+
+- **What changed.** `DebugPracticeScreen` + `DebugPracticeOpener` (package `…agent.debug`) are a
+  deliberate-bug fixture: `runAgentClient -PclPractice=true` swaps the menu for a screen whose
+  counter text never advances though the design says it should. The opener handles both the title
+  screen and the accessibility onboarding a fresh game directory shows first. The See-also list
+  names the fixture; the mechanism is deliberately not documented anywhere a debugging subagent
+  might read.
+- **The drill.** A fresh deepseek subagent was handed the symptom only ("the counter text stays at
+  Count: 0") plus this playbook. In 97 seconds it escalated L1→L4 exactly as the topic prescribes:
+  tree/export excluded the CloudLib widget layer (a vanilla screen is not a scene), three fieldOnly
+  trackers split the mutating field from the frozen ones, a modify-watchpoint proved the displayed
+  field had no writer after init while the label writer kept writing the constant, and a method
+  breakpoint proved the refresh method ran every tick. Root cause, evidence chain and a (correct,
+  unapplied) fix proposal in the report; all probes and trackers removed, session detached.
+- **Process findings.** None requiring tool changes. The fixture's class-level javadoc states the
+  defect is intentional; the subagent honoured it and flagged the stale comment-per-second wording
+  as a secondary observation instead of patching.
+- **Budget.** 5890/8192 bytes; `kb_check.py` PASS, 0 failures, 0 warnings.
