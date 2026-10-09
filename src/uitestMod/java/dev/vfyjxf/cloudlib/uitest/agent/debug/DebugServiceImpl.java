@@ -11,11 +11,13 @@ import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * {@link DebugService} as the seam sees it: the registries that need no debugger (value trackers,
  * the event log) live here, and everything that needs one is delegated to a {@link DebugSession}
- * created on the first {@link #attach()}.
+ * created on the first {@link #attach(Integer, String)}.
  *
  * <p><b>Why this class is thin, and why that is load-bearing.</b> The JDI and attach APIs live in
  * {@code jdk.jdi} and {@code jdk.attach}, which are not modules an ordinary classpath application
@@ -24,8 +26,8 @@ import java.io.IOException;
  * initialisation, so a reference to a JDI type in this class — even a field declaration or a
  * signature — would take the whole agent surface down on a run that has no debugger at all. Every
  * such reference therefore sits in {@link DebugSession}, {@link DebugProbes} and
- * {@link ValueRenderer}, none of which is touched before {@link #attach()}, and the one failure
- * that can still happen there is reported with the flag that fixes it.
+ * {@link ValueRenderer}, none of which is touched before {@link #attach(Integer, String)}, and the
+ * one failure that can still happen there is reported with the flag that fixes it.
  *
  * <p><b>Why the port is configured, not chosen.</b> JDWP has to be running before a debugger can
  * connect, and it can only start with the JVM: the JDK's {@code libjdwp} exports
@@ -35,16 +37,28 @@ import java.io.IOException;
  * The launcher flag is therefore the only way in, and the port it binds is passed along in
  * {@value #jdwpPortProperty} so that {@code /debug/attach} knows what to connect to.
  *
+ * <p><b>Scopes and the one session.</b> There is still one JDI session, but it is now shared: each
+ * caller owns a named scope (see {@link DebugScopes}) and {@link #attach(Integer, String)} counts
+ * holders rather than attaching per caller, so one scope's {@link #detach(Integer, String)} only
+ * drops its own hold and the session is disposed once the last holder lets go. Every probe and
+ * tracker records its owner scope and every read filters on the caller's, so a caller never sees,
+ * removes or reads the frames of another's resource; a call naming a scope without its token, or a
+ * resource another scope owns, is answered {@code NOT_FOUND} exactly as if it did not exist.
+ * Unscoped calls act as scope {@link DebugScopes#defaultScope}, which keeps the existing
+ * {@code cloudlib.agentDebug} conversation working unchanged.
+ *
  * <p><b>Tick polling.</b> {@link #onClientTick()} is called by {@link DebugTickWatcher} on the
- * client thread and runs whether or not a session is attached, because trackers are reflection
- * over client state rather than debugger requests.
+ * client thread and runs whether or not a session is attached, because trackers are reflection over
+ * client state rather than debugger requests. It is also where scope TTLs are harvested: a scope
+ * whose last call is older than its TTL is closed, deleting its probes and trackers and releasing
+ * its attach hold, so a caller that crashes or forgets to close leaves nothing behind.
  */
 public final class DebugServiceImpl implements DebugService {
 
     /** The system property carrying the JDWP port this JVM was launched with. */
     public static final String jdwpPortProperty = "cloudlib.debug.jdwpPort";
 
-    /** What {@link #attach()} says when the JVM was launched without a debugger. */
+    /** What {@link #attach(Integer, String)} says when the JVM was launched without a debugger. */
     static final String launchGuidance = "this JVM has no JDWP listener: launch it with "
             + "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:<port> and set -D"
             + jdwpPortProperty + "=<port> to the same port. A running JVM cannot be made debuggable "
@@ -57,9 +71,14 @@ public final class DebugServiceImpl implements DebugService {
 
     private final TickTracker tracker = new TickTracker(log);
 
+    private final DebugScopes scopes = new DebugScopes();
+
     private final Object lock = new Object();
 
     private volatile @Nullable DebugSession session;
+
+    /** The scopes currently holding the session open; the session dies with the last one. */
+    private final Set<Integer> attachHolders = new LinkedHashSet<>();
 
     /**
      * The single instance the seams serve, which is the one {@link AgentServices} was handed by
@@ -73,9 +92,67 @@ public final class DebugServiceImpl implements DebugService {
     }
 
     @Override
-    public AgentResult attach() {
+    public AgentResult openScope(@Nullable String name, @Nullable Integer ttlSeconds) {
+        DebugScopes.DebugScope opened = scopes.open(name, ttlSeconds);
+        JsonObject data = new JsonObject();
+        data.addProperty("scope", opened.id());
+        data.addProperty("name", opened.name());
+        data.addProperty("token", opened.token());
+        data.addProperty("ttlSeconds", opened.ttlMs() / 1000L);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult closeScope(int scope, @Nullable String token) {
+        DebugScopes.DebugScope closed = scopes.close(scope, token);
+        if (closed == null) {
+            return scopeNotFound();
+        }
+        DebugSession live = openSession();
+        int probes = live == null ? 0 : live.removeProbes(scope);
+        int trackers = tracker.removeByScope(scope);
+        boolean released = releaseHolder(scope);
+        JsonObject data = new JsonObject();
+        data.addProperty("scope", scope);
+        data.addProperty("closed", true);
+        data.addProperty("probesRemoved", probes);
+        data.addProperty("trackersRemoved", trackers);
+        data.addProperty("attachReleased", released);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult scopes() {
+        DebugSession live = openSession();
+        JsonArray array = new JsonArray();
+        for (DebugScopes.DebugScope scope : scopes.list()) {
+            int id = scope.id();
+            JsonObject entry = new JsonObject();
+            entry.addProperty("scope", id);
+            entry.addProperty("name", scope.name());
+            entry.addProperty("createdAtMs", scope.createdAtMs());
+            entry.addProperty("lastSeenAtMs", scope.lastSeenAtMs());
+            entry.addProperty("ttlSeconds", scope.ttlMs() / 1000L);
+            entry.addProperty("breakpoints", live == null ? 0 : live.breakpointCount(id));
+            entry.addProperty("watchpoints", live == null ? 0 : live.watchpointCount(id));
+            entry.addProperty("tracks", tracker.count(id));
+            entry.addProperty("attachHeld", isHeld(id));
+            array.add(entry);
+        }
+        JsonObject data = new JsonObject();
+        data.add("scopes", array);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult attach(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
         if (live != null) {
+            addHolder(owned);
             return AgentResult.ok(attached(live.jdwpPort()));
         }
         String configured = System.getProperty(jdwpPortProperty);
@@ -94,11 +171,13 @@ public final class DebugServiceImpl implements DebugService {
         synchronized (lock) {
             live = openSession();
             if (live != null) {
+                attachHolders.add(owned);
                 return AgentResult.ok(attached(live.jdwpPort()));
             }
             try {
                 DebugSession opened = DebugSession.attach(port, log);
                 session = opened;
+                attachHolders.add(owned);
                 return AgentResult.ok(attached(opened.jdwpPort()));
             } catch (LinkageError e) {
                 return AgentResult.error(AgentErrors.internal, missingModules(e));
@@ -112,75 +191,138 @@ public final class DebugServiceImpl implements DebugService {
     }
 
     @Override
-    public AgentResult detach() {
+    public AgentResult detach(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live;
+        boolean last;
         synchronized (lock) {
             live = session;
-            session = null;
+            if (live == null || !live.isOpen()) {
+                return notRunning();
+            }
+            if (!attachHolders.remove(owned)) {
+                return notRunning();
+            }
+            last = attachHolders.isEmpty();
+            if (last) {
+                session = null;
+            }
         }
-        if (live == null) {
-            return AgentResult.error(AgentErrors.notRunning, notAttached);
+        if (last) {
+            live.close();
+            log.clear();
         }
-        live.close();
-        log.clear();
         JsonObject data = new JsonObject();
-        data.addProperty("attached", false);
+        data.addProperty("attached", !last);
         data.addProperty("detached", true);
         return AgentResult.ok(data);
     }
 
     @Override
-    public AgentResult status() {
+    public AgentResult status(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        JsonObject data = live == null ? detachedStatus() : live.status();
-        data.add("tracks", tracker.tracksArray());
+        JsonObject data = live == null ? detachedStatus() : live.status(owned);
+        data.add("tracks", tracker.tracksArray(owned));
         return AgentResult.ok(data);
     }
 
     @Override
-    public AgentResult addBreakpoint(String className, @Nullable Integer line, @Nullable String method, boolean hold) {
+    public AgentResult addBreakpoint(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String className,
+        @Nullable Integer line,
+        @Nullable String method,
+        boolean hold
+    ) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.addBreakpoint(className, line, method, hold);
+        return live == null ? notRunning() : live.addBreakpoint(owned, className, line, method, hold);
     }
 
     @Override
-    public AgentResult removeBreakpoint(int id) {
+    public AgentResult removeBreakpoint(@Nullable Integer scope, @Nullable String token, int id) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.removeBreakpoint(id);
+        return live == null ? notRunning() : live.removeBreakpoint(owned, id);
     }
 
     @Override
-    public AgentResult breakpoints() {
+    public AgentResult breakpoints(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.breakpoints();
+        return live == null ? notRunning() : live.breakpoints(owned);
     }
 
     @Override
-    public AgentResult addWatchpoint(String className, String field, boolean access, boolean modify) {
+    public AgentResult addWatchpoint(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String className,
+        String field,
+        boolean access,
+        boolean modify
+    ) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.addWatchpoint(className, field, access, modify);
+        return live == null ? notRunning() : live.addWatchpoint(owned, className, field, access, modify);
     }
 
     @Override
-    public AgentResult removeWatchpoint(int id) {
+    public AgentResult removeWatchpoint(@Nullable Integer scope, @Nullable String token, int id) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.removeWatchpoint(id);
+        return live == null ? notRunning() : live.removeWatchpoint(owned, id);
     }
 
     @Override
-    public AgentResult watchpoints() {
+    public AgentResult watchpoints(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.watchpoints();
+        return live == null ? notRunning() : live.watchpoints(owned);
     }
 
     @Override
-    public AgentResult events(long after, int limit) {
-        return AgentResult.ok(log.page(after, limit));
+    public AgentResult events(long after, int limit, @Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        return AgentResult.ok(log.page(after, limit, owned));
     }
 
     @Override
-    public AgentResult frames(long eventSeq) {
-        JsonObject event = log.event(eventSeq);
+    public AgentResult frames(long eventSeq, @Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        JsonObject event = log.event(eventSeq, owned);
         if (event == null) {
             return AgentResult.error(AgentErrors.notFound, "no stored event with seq " + eventSeq);
         }
@@ -188,35 +330,133 @@ public final class DebugServiceImpl implements DebugService {
     }
 
     @Override
-    public AgentResult resume() {
+    public AgentResult resume(@Nullable Integer scope, @Nullable String token) {
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.resume();
+        if (live == null) {
+            return notRunning();
+        }
+        if (scope == null) {
+            return live.resumeAll();
+        }
+        if (!scopes.validate(scope, token)) {
+            return scopeNotFound();
+        }
+        return live.resume(scope);
     }
 
     @Override
-    public AgentResult addTrack(String name, String root, String path, boolean fieldOnly) {
-        return tracker.add(name, root, path, fieldOnly);
+    public AgentResult addTrack(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String name,
+        String root,
+        String path,
+        boolean fieldOnly
+    ) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        return tracker.add(owned, name, root, path, fieldOnly);
     }
 
     @Override
-    public AgentResult removeTrack(String name) {
-        return tracker.remove(name);
+    public AgentResult removeTrack(@Nullable Integer scope, @Nullable String token, String name) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        return tracker.remove(owned, name);
     }
 
     @Override
-    public AgentResult tracks() {
-        return tracker.tracks();
+    public AgentResult tracks(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        return tracker.tracks(owned);
     }
 
     /**
-     * One client tick: publishes the tick every later event is stamped with and samples the value
-     * trackers. Runs whether or not a session is attached. Called by {@link DebugTickWatcher} on the
-     * client thread.
+     * One client tick: publishes the tick every later event is stamped with, harvests expired
+     * scopes, and samples the value trackers. Runs whether or not a session is attached. Called by
+     * {@link DebugTickWatcher} on the client thread.
      */
     public void onClientTick() {
         Minecraft minecraft = Minecraft.getInstance();
         log.noteTick(minecraft == null || minecraft.level == null ? -1L : minecraft.level.getGameTime());
+        expireScopes();
         tracker.onTick();
+    }
+
+    /**
+     * Resolves a call's effective scope and checks its token. A call that names no scope, or the
+     * default scope, is always accepted; a named scope is accepted only while it is open and its
+     * token matches, which also refreshes the scope's last-seen stamp.
+     *
+     * @return the effective scope id, or {@code null} when the call must be answered as
+     *     {@code NOT_FOUND}
+     */
+    private @Nullable Integer scopeOrNull(@Nullable Integer scope, @Nullable String token) {
+        if (!scopes.validate(scope, token)) {
+            return null;
+        }
+        return scope == null ? DebugScopes.defaultScope : scope;
+    }
+
+    /** Deletes every resource an expired scope owns and drops its attach hold. */
+    private void closeResources(int scope) {
+        DebugSession live = openSession();
+        if (live != null) {
+            live.removeProbes(scope);
+        }
+        tracker.removeByScope(scope);
+        releaseHolder(scope);
+    }
+
+    /** Closes every scope whose TTL has elapsed; called once per client tick. */
+    private void expireScopes() {
+        for (DebugScopes.DebugScope expired : scopes.expireAll()) {
+            closeResources(expired.id());
+        }
+    }
+
+    /** Registers one more scope as holding the session open. */
+    private void addHolder(int scope) {
+        synchronized (lock) {
+            attachHolders.add(scope);
+        }
+    }
+
+    /**
+     * Drops one scope's hold on the session, disposing it once no holder is left.
+     *
+     * @return whether that scope was in fact holding the session
+     */
+    private boolean releaseHolder(int scope) {
+        DebugSession toClose = null;
+        synchronized (lock) {
+            if (!attachHolders.remove(scope)) {
+                return false;
+            }
+            if (attachHolders.isEmpty()) {
+                toClose = session;
+                session = null;
+            }
+        }
+        if (toClose != null) {
+            toClose.close();
+            log.clear();
+        }
+        return true;
+    }
+
+    /** Whether {@code scope} currently holds the session open. */
+    private boolean isHeld(int scope) {
+        synchronized (lock) {
+            return attachHolders.contains(scope);
+        }
     }
 
     private @Nullable DebugSession openSession() {
@@ -242,6 +482,10 @@ public final class DebugServiceImpl implements DebugService {
 
     private static AgentResult notRunning() {
         return AgentResult.error(AgentErrors.notRunning, notAttached);
+    }
+
+    private static AgentResult scopeNotFound() {
+        return AgentResult.error(AgentErrors.notFound, "no such scope, or the scope token does not match");
     }
 
     private static String missingModules(LinkageError failure) {

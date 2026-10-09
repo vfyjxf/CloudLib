@@ -201,22 +201,39 @@ public final class AgentServices {
 
     private static final class UnavailableDebug implements DebugService {
         @Override
-        public AgentResult attach() {
+        public AgentResult openScope(@Nullable String name, @Nullable Integer ttlSeconds) {
             return unavailable();
         }
 
         @Override
-        public AgentResult detach() {
+        public AgentResult closeScope(int scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult status() {
+        public AgentResult scopes() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult attach(@Nullable Integer scope, @Nullable String token) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult detach(@Nullable Integer scope, @Nullable String token) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult status(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
         public AgentResult addBreakpoint(
+            @Nullable Integer scope,
+            @Nullable String token,
             String className,
             @Nullable Integer line,
             @Nullable String method,
@@ -226,57 +243,71 @@ public final class AgentServices {
         }
 
         @Override
-        public AgentResult removeBreakpoint(int id) {
+        public AgentResult removeBreakpoint(@Nullable Integer scope, @Nullable String token, int id) {
             return unavailable();
         }
 
         @Override
-        public AgentResult breakpoints() {
+        public AgentResult breakpoints(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult addWatchpoint(String className, String field, boolean access, boolean modify) {
+        public AgentResult addWatchpoint(
+            @Nullable Integer scope,
+            @Nullable String token,
+            String className,
+            String field,
+            boolean access,
+            boolean modify
+        ) {
             return unavailable();
         }
 
         @Override
-        public AgentResult removeWatchpoint(int id) {
+        public AgentResult removeWatchpoint(@Nullable Integer scope, @Nullable String token, int id) {
             return unavailable();
         }
 
         @Override
-        public AgentResult watchpoints() {
+        public AgentResult watchpoints(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult events(long after, int limit) {
+        public AgentResult events(long after, int limit, @Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult frames(long eventSeq) {
+        public AgentResult frames(long eventSeq, @Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult resume() {
+        public AgentResult resume(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
         @Override
-        public AgentResult addTrack(String name, String root, String path, boolean fieldOnly) {
+        public AgentResult addTrack(
+            @Nullable Integer scope,
+            @Nullable String token,
+            String name,
+            String root,
+            String path,
+            boolean fieldOnly
+        ) {
             return unavailable();
         }
 
         @Override
-        public AgentResult removeTrack(String name) {
+        public AgentResult removeTrack(@Nullable Integer scope, @Nullable String token, String name) {
             return unavailable();
         }
 
         @Override
-        public AgentResult tracks() {
+        public AgentResult tracks(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
     }

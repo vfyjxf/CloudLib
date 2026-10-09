@@ -19,6 +19,7 @@ import dev.vfyjxf.cloudlib.uitest.agent.AgentResult;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,11 @@ import java.util.Map;
  * it; the event reader takes it only to arm a prepared class, and never while capturing frames —
  * capture talks to a suspended thread and must not be able to block probe registration. Requests
  * are deleted on the way out so a removed probe stops firing at once.
+ *
+ * <p><b>Ownership.</b> Every probe records the scope that registered it, and every read, remove and
+ * hit report that owner: a listing returns one scope's probes, a remove of another scope's id reads
+ * as absent, and the event a hit becomes is stamped with the owner. Probes are also deleted in
+ * bulk by scope, which is what closing or expiring a scope does.
  */
 public final class DebugProbes {
 
@@ -74,12 +80,19 @@ public final class DebugProbes {
     }
 
     /**
-     * Registers a breakpoint, resolving it at once when its class is already loaded.
+     * Registers a breakpoint owned by {@code scope}, resolving it at once when its class is already
+     * loaded.
      *
      * @return the probe's descriptor, or {@link AgentErrors#badRequest} when the target is
      *     under-specified or over-specified
      */
-    public AgentResult addBreakpoint(String className, @Nullable Integer line, @Nullable String method, boolean hold) {
+    public AgentResult addBreakpoint(
+        int scope,
+        String className,
+        @Nullable Integer line,
+        @Nullable String method,
+        boolean hold
+    ) {
         if (className.isBlank()) {
             return AgentResult.error(AgentErrors.badRequest, "field 'className' is blank");
         }
@@ -90,7 +103,7 @@ public final class DebugProbes {
             return AgentResult.error(AgentErrors.badRequest, "a breakpoint takes a line or a method, not both");
         }
         synchronized (lock) {
-            Breakpoint probe = new Breakpoint(nextId++, className, line, method, hold);
+            Breakpoint probe = new Breakpoint(nextId++, scope, className, line, method, hold);
             breakpoints.put(probe.id, probe);
             ReferenceType loaded = loadedClass(className);
             if (loaded == null) {
@@ -102,45 +115,64 @@ public final class DebugProbes {
         }
     }
 
-    /** Deletes one breakpoint and its requests. */
-    public AgentResult removeBreakpoint(int id) {
+    /**
+     * Deletes one breakpoint owned by {@code scope} and its requests. A probe owned by another
+     * scope reads as absent, which is how one caller cannot delete another's.
+     */
+    public AgentResult removeBreakpoint(int scope, int id) {
         synchronized (lock) {
-            Breakpoint probe = breakpoints.remove(id);
-            if (probe == null) {
+            Breakpoint probe = breakpoints.get(id);
+            if (probe == null || probe.scope != scope) {
                 return AgentResult.error(AgentErrors.notFound, "no breakpoint with id " + id);
             }
+            breakpoints.remove(id);
             delete(probe.request);
             delete(probe.prepareRequest);
-            return AgentResult.ok(breakpointsResponse());
+            return AgentResult.ok(breakpointsResponse(scope));
         }
     }
 
-    /** Every breakpoint with its state, wrapped as {@code {breakpoints: [...]}}. */
-    public JsonObject breakpointsResponse() {
+    /** Every breakpoint owned by {@code scope} with its state, wrapped as {@code {breakpoints: [...]}}. */
+    public JsonObject breakpointsResponse(int scope) {
         JsonObject json = new JsonObject();
-        json.add("breakpoints", breakpointsArray());
+        json.add("breakpoints", breakpointsArray(scope));
         return json;
     }
 
-    /** Every breakpoint with its state. */
-    public JsonArray breakpointsArray() {
+    /** Every breakpoint owned by {@code scope} with its state. */
+    public JsonArray breakpointsArray(int scope) {
         synchronized (lock) {
             JsonArray list = new JsonArray();
             for (Breakpoint probe : breakpoints.values()) {
-                list.add(describe(probe));
+                if (probe.scope == scope) {
+                    list.add(describe(probe));
+                }
             }
             return list;
         }
     }
 
+    /** How many breakpoints {@code scope} owns. */
+    public int breakpointCount(int scope) {
+        synchronized (lock) {
+            int count = 0;
+            for (Breakpoint probe : breakpoints.values()) {
+                if (probe.scope == scope) {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+
     /**
-     * Registers an access and/or modification watchpoint, resolving it at once when its class is
-     * already loaded.
+     * Registers an access and/or modification watchpoint owned by {@code scope}, resolving it at
+     * once when its class is already loaded.
      *
      * @return the probe's descriptor, or {@link AgentErrors#badRequest} when neither kind is
      *     selected or the target is blank
      */
-    public AgentResult addWatchpoint(String className, String field, boolean access, boolean modify) {
+    public AgentResult addWatchpoint(int scope, String className, String field, boolean access, boolean modify) {
         if (className.isBlank()) {
             return AgentResult.error(AgentErrors.badRequest, "field 'className' is blank");
         }
@@ -151,7 +183,7 @@ public final class DebugProbes {
             return AgentResult.error(AgentErrors.badRequest, "a watchpoint needs access, modify, or both");
         }
         synchronized (lock) {
-            Watchpoint probe = new Watchpoint(nextId++, className, field, access, modify);
+            Watchpoint probe = new Watchpoint(nextId++, scope, className, field, access, modify);
             watchpoints.put(probe.id, probe);
             ReferenceType loaded = loadedClass(className);
             if (loaded == null) {
@@ -163,55 +195,105 @@ public final class DebugProbes {
         }
     }
 
-    /** Deletes one watchpoint and its requests. */
-    public AgentResult removeWatchpoint(int id) {
+    /** Deletes one watchpoint owned by {@code scope} and its requests. */
+    public AgentResult removeWatchpoint(int scope, int id) {
         synchronized (lock) {
-            Watchpoint probe = watchpoints.remove(id);
-            if (probe == null) {
+            Watchpoint probe = watchpoints.get(id);
+            if (probe == null || probe.scope != scope) {
                 return AgentResult.error(AgentErrors.notFound, "no watchpoint with id " + id);
             }
+            watchpoints.remove(id);
             for (EventRequest request : probe.requests) {
                 delete(request);
             }
             delete(probe.prepareRequest);
-            return AgentResult.ok(watchpointsResponse());
+            return AgentResult.ok(watchpointsResponse(scope));
         }
     }
 
-    /** Every watchpoint with its state, wrapped as {@code {watchpoints: [...]}}. */
-    public JsonObject watchpointsResponse() {
+    /** Every watchpoint owned by {@code scope} with its state, wrapped as {@code {watchpoints: [...]}}. */
+    public JsonObject watchpointsResponse(int scope) {
         JsonObject json = new JsonObject();
-        json.add("watchpoints", watchpointsArray());
+        json.add("watchpoints", watchpointsArray(scope));
         return json;
     }
 
-    /** Every watchpoint with its state. */
-    public JsonArray watchpointsArray() {
+    /** Every watchpoint owned by {@code scope} with its state. */
+    public JsonArray watchpointsArray(int scope) {
         synchronized (lock) {
             JsonArray list = new JsonArray();
             for (Watchpoint probe : watchpoints.values()) {
-                list.add(describe(probe));
+                if (probe.scope == scope) {
+                    list.add(describe(probe));
+                }
             }
             return list;
         }
     }
 
+    /** How many watchpoints {@code scope} owns. */
+    public int watchpointCount(int scope) {
+        synchronized (lock) {
+            int count = 0;
+            for (Watchpoint probe : watchpoints.values()) {
+                if (probe.scope == scope) {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+
+    /**
+     * Deletes every breakpoint and watchpoint owned by {@code scope} and returns how many probes
+     * went. This is the resource half of closing a scope, and of reclaiming one whose TTL expired.
+     */
+    public int removeByScope(int scope) {
+        synchronized (lock) {
+            int removed = 0;
+            Iterator<Map.Entry<Integer, Breakpoint>> breakpointIds = breakpoints.entrySet().iterator();
+            while (breakpointIds.hasNext()) {
+                Breakpoint probe = breakpointIds.next().getValue();
+                if (probe.scope == scope) {
+                    delete(probe.request);
+                    delete(probe.prepareRequest);
+                    breakpointIds.remove();
+                    removed++;
+                }
+            }
+            Iterator<Map.Entry<Integer, Watchpoint>> watchpointIds = watchpoints.entrySet().iterator();
+            while (watchpointIds.hasNext()) {
+                Watchpoint probe = watchpointIds.next().getValue();
+                if (probe.scope == scope) {
+                    for (EventRequest request : probe.requests) {
+                        delete(request);
+                    }
+                    delete(probe.prepareRequest);
+                    watchpointIds.remove();
+                    removed++;
+                }
+            }
+            return removed;
+        }
+    }
+
     /**
      * The probe behind a fired request, or {@code null} for a request this registry does not own.
-     * {@link Hit#hold()} is false for watchpoints, whose schema carries no hold flag.
+     * {@link Hit#hold()} is false for watchpoints, whose schema carries no hold flag. The hit's
+     * scope is the probe's owner, which is how the event the hit becomes is stamped.
      */
     @Nullable
     Hit hitOf(EventRequest request) {
         synchronized (lock) {
             for (Breakpoint probe : breakpoints.values()) {
                 if (probe.request == request) {
-                    return new Hit(probe.id, probe.hold);
+                    return new Hit(probe.id, probe.scope, probe.hold);
                 }
             }
             for (Watchpoint probe : watchpoints.values()) {
                 for (EventRequest candidate : probe.requests) {
                     if (candidate == request) {
-                        return new Hit(probe.id, false);
+                        return new Hit(probe.id, probe.scope, false);
                     }
                 }
             }
@@ -402,12 +484,13 @@ public final class DebugProbes {
     }
 
     /** The probe a fired request belongs to, as plain values the event reader can act on. */
-    record Hit(int probeId, boolean hold) {}
+    record Hit(int probeId, int scope, boolean hold) {}
 
     /** One registered breakpoint and the requests that make it real. */
     private static final class Breakpoint {
 
         private final int id;
+        private final int scope;
         private final String className;
         private final @Nullable Integer line;
         private final @Nullable String method;
@@ -417,8 +500,16 @@ public final class DebugProbes {
         private @Nullable ClassPrepareRequest prepareRequest;
         private @Nullable BreakpointRequest request;
 
-        private Breakpoint(int id, String className, @Nullable Integer line, @Nullable String method, boolean hold) {
+        private Breakpoint(
+            int id,
+            int scope,
+            String className,
+            @Nullable Integer line,
+            @Nullable String method,
+            boolean hold
+        ) {
             this.id = id;
+            this.scope = scope;
             this.className = className;
             this.line = line;
             this.method = method;
@@ -430,6 +521,7 @@ public final class DebugProbes {
     private static final class Watchpoint {
 
         private final int id;
+        private final int scope;
         private final String className;
         private final String field;
         private final boolean access;
@@ -439,8 +531,9 @@ public final class DebugProbes {
         private @Nullable String error;
         private @Nullable ClassPrepareRequest prepareRequest;
 
-        private Watchpoint(int id, String className, String field, boolean access, boolean modify) {
+        private Watchpoint(int id, int scope, String className, String field, boolean access, boolean modify) {
             this.id = id;
+            this.scope = scope;
             this.className = className;
             this.field = field;
             this.access = access;

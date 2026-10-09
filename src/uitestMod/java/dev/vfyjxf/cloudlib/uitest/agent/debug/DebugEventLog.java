@@ -26,6 +26,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * daemon thread. So the tick watcher publishes the current tick once per client tick and every
  * record reads the last published value; a hit recorded while the client is not ticking (a load, a
  * hard stall) is stamped with the previous tick, which is the honest answer available off-thread.
+ *
+ * <p><b>The scope stamp.</b> Every event also carries the scope of the probe or tracker that
+ * produced it, and both reads filter on it: a scoped poll returns only that scope's events and an
+ * unscoped one only the default scope's, so one caller's history is invisible to another's. The
+ * filter is applied in both {@link #page} and {@link #event}, which is what lets a cross-scope
+ * {@code /debug/frames} read answer {@code NOT_FOUND}.
  */
 public final class DebugEventLog {
 
@@ -67,14 +73,18 @@ public final class DebugEventLog {
     /**
      * Appends an event and returns its sequence number. {@code payload} is copied into the event
      * envelope, so the caller keeps no reference to a stored document.
+     *
+     * @param scope the event's owning scope, stamped into the envelope as {@code scope} and the key
+     *     every scoped poll filters on
      */
-    public long record(String kind, JsonObject payload) {
+    public long record(String kind, int scope, JsonObject payload) {
         JsonObject event = new JsonObject();
         long seq;
         synchronized (lock) {
             seq = nextSeq++;
             event.addProperty("seq", seq);
             event.addProperty("kind", kind);
+            event.addProperty("scope", scope);
             event.addProperty("atMs", System.currentTimeMillis());
             event.addProperty("tick", tick.get());
             for (String name : payload.keySet()) {
@@ -90,10 +100,11 @@ public final class DebugEventLog {
     }
 
     /**
-     * The stored events above {@code afterSeq}, oldest first, at most {@code limit} of them, with
-     * the high-water sequence number.
+     * The stored events owned by {@code scope} above {@code afterSeq}, oldest first, at most
+     * {@code limit} of them, with the high-water sequence number. A poller only ever sees its own
+     * scope's events; an event recorded by another scope is skipped, not counted against the page.
      */
-    public JsonObject page(long afterSeq, int limit) {
+    public JsonObject page(long afterSeq, int limit, int scope) {
         int wanted = Math.clamp(limit, 1, maxPage);
         JsonArray page = new JsonArray();
         long latest;
@@ -102,7 +113,7 @@ public final class DebugEventLog {
                 if (page.size() >= wanted) {
                     break;
                 }
-                if (event.get("seq").getAsLong() > afterSeq) {
+                if (scopeOf(event) == scope && event.get("seq").getAsLong() > afterSeq) {
                     page.add(event);
                 }
             }
@@ -114,16 +125,25 @@ public final class DebugEventLog {
         return data;
     }
 
-    /** One stored event, or {@code null} when it has aged out or was never recorded. */
-    public @Nullable JsonObject event(long seq) {
+    /**
+     * One stored event owned by {@code scope}, or {@code null} when it has aged out, was never
+     * recorded, or belongs to another scope. The last case is what makes a cross-scope
+     * {@code /debug/frames} read answer exactly like a missing sequence.
+     */
+    public @Nullable JsonObject event(long seq, int scope) {
         synchronized (lock) {
             for (JsonObject event : events) {
-                if (event.get("seq").getAsLong() == seq) {
+                if (event.get("seq").getAsLong() == seq && scopeOf(event) == scope) {
                     return event;
                 }
             }
         }
         return null;
+    }
+
+    /** The {@code scope} member of a stored event; every event this class records carries one. */
+    private static int scopeOf(JsonObject event) {
+        return event.get("scope").getAsInt();
     }
 
     /** Drops every recorded event, as a detach does. Sequence numbers do not rewind. */

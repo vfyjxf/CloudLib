@@ -269,63 +269,128 @@ public final class AgentHttpServer implements AgentTransport {
      * The debug surface. Everything except {@code /debug/track} runs on the handler thread — see
      * {@link #routeDirect} — because a debugger session's state belongs to no Minecraft thread and
      * because {@code /debug/resume} must stay callable while the client thread is suspended by a
-     * held breakpoint.
+     * held breakpoint. Every route takes an optional {@code scope}/{@code token} pair, read from
+     * the query on a GET and from the body on a POST, and every existing route keeps working with
+     * neither, which addresses the default scope.
      */
     private static void registerDebug() {
-        routeDirect("POST", "/debug/attach", (query, body) -> AgentServices.debug()::attach);
-        routeDirect("POST", "/debug/detach", (query, body) -> AgentServices.debug()::detach);
-        routeDirect("GET", "/debug/status", (query, body) -> AgentServices.debug()::status);
+        routeDirect("POST", "/debug/scope", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            String name = optionalStringField(request, "name");
+            Integer ttlSeconds = optionalIntField(request, "ttlSeconds");
+            return () -> AgentServices.debug().openScope(name, ttlSeconds);
+        });
+        routeDirect("POST", "/debug/scope/close", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            int scope = requireIntField(request, "scope");
+            String token = requireStringField(request, "token");
+            return () -> AgentServices.debug().closeScope(scope, token);
+        });
+        routeDirect("GET", "/debug/scopes", (query, body) -> AgentServices.debug()::scopes);
+        routeDirect("POST", "/debug/attach", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            return () -> AgentServices.debug().attach(scope, token);
+        });
+        routeDirect("POST", "/debug/detach", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            return () -> AgentServices.debug().detach(scope, token);
+        });
+        routeDirect("GET", "/debug/status", (query, body) -> {
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().status(scope, token);
+        });
         routeDirect("POST", "/debug/breakpoint", (query, body) -> {
             JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
             String className = requireStringField(request, "className");
             Integer line = optionalIntField(request, "line");
             String method = optionalStringField(request, "method");
             boolean hold = optionalBoolField(request, "hold", false);
-            return () -> AgentServices.debug().addBreakpoint(className, line, method, hold);
+            return () -> AgentServices.debug().addBreakpoint(scope, token, className, line, method, hold);
         });
         routeDirect("POST", "/debug/breakpoint/remove", (query, body) -> {
-            int id = requireIntField(requireJsonObject(body), "id");
-            return () -> AgentServices.debug().removeBreakpoint(id);
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            int id = requireIntField(request, "id");
+            return () -> AgentServices.debug().removeBreakpoint(scope, token, id);
         });
-        routeDirect("GET", "/debug/breakpoints", (query, body) -> AgentServices.debug()::breakpoints);
+        routeDirect("GET", "/debug/breakpoints", (query, body) -> {
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().breakpoints(scope, token);
+        });
         routeDirect("POST", "/debug/watchpoint", (query, body) -> {
             JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
             String className = requireStringField(request, "className");
             String field = requireStringField(request, "field");
             boolean access = optionalBoolField(request, "access", false);
             boolean modify = optionalBoolField(request, "modify", false);
-            return () -> AgentServices.debug().addWatchpoint(className, field, access, modify);
+            return () -> AgentServices.debug().addWatchpoint(scope, token, className, field, access, modify);
         });
         routeDirect("POST", "/debug/watchpoint/remove", (query, body) -> {
-            int id = requireIntField(requireJsonObject(body), "id");
-            return () -> AgentServices.debug().removeWatchpoint(id);
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            int id = requireIntField(request, "id");
+            return () -> AgentServices.debug().removeWatchpoint(scope, token, id);
         });
-        routeDirect("GET", "/debug/watchpoints", (query, body) -> AgentServices.debug()::watchpoints);
+        routeDirect("GET", "/debug/watchpoints", (query, body) -> {
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().watchpoints(scope, token);
+        });
         routeDirect("GET", "/debug/events", (query, body) -> {
             long after = optionalLong(query, "after", 0L);
             Integer requested = optionalInt(query, "limit");
             int limit = requested == null ? defaultEventLimit : requested;
-            return () -> AgentServices.debug().events(after, limit);
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().events(after, limit, scope, token);
         });
         routeDirect("GET", "/debug/frames", (query, body) -> {
             long event = requireLong(query, "event");
-            return () -> AgentServices.debug().frames(event);
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().frames(event, scope, token);
         });
-        routeDirect("POST", "/debug/resume", (query, body) -> AgentServices.debug()::resume);
+        routeDirect("POST", "/debug/resume", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            return () -> AgentServices.debug().resume(scope, token);
+        });
         route("POST", "/debug/track", (query, body) -> {
             JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
             String name = requireStringField(request, "name");
             String root = requireStringField(request, "root");
             String path = optionalStringField(request, "path");
             String resolved = path == null ? "" : path;
             boolean fieldOnly = optionalBoolField(request, "fieldOnly", false);
-            return () -> AgentServices.debug().addTrack(name, root, resolved, fieldOnly);
+            return () -> AgentServices.debug().addTrack(scope, token, name, root, resolved, fieldOnly);
         });
         routeDirect("POST", "/debug/track/remove", (query, body) -> {
-            String name = requireStringField(requireJsonObject(body), "name");
-            return () -> AgentServices.debug().removeTrack(name);
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            String name = requireStringField(request, "name");
+            return () -> AgentServices.debug().removeTrack(scope, token, name);
         });
-        routeDirect("GET", "/debug/tracks", (query, body) -> AgentServices.debug()::tracks);
+        routeDirect("GET", "/debug/tracks", (query, body) -> {
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().tracks(scope, token);
+        });
     }
 
     // endregion

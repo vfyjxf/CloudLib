@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the thirty-three `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the thirty-six `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -133,21 +133,24 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_world_entities` | `GET /world/entities` | `radius` (number; default 32, max 256) |
 | `cloudlib_world_entity` | `GET /world/entity` | `id` (required) |
 | `cloudlib_world_player` | `GET /world/player` | — |
-| `cloudlib_debug_attach` | `POST /debug/attach` | — |
-| `cloudlib_debug_detach` | `POST /debug/detach` | — |
-| `cloudlib_debug_status` | `GET /debug/status` | — |
-| `cloudlib_debug_breakpoint_add` | `POST /debug/breakpoint` | `className` (required), `line`, `method`, `hold` (default `false`) |
-| `cloudlib_debug_breakpoint_remove` | `POST /debug/breakpoint/remove` | `id` (required) |
-| `cloudlib_debug_breakpoints` | `GET /debug/breakpoints` | — |
-| `cloudlib_debug_watchpoint_add` | `POST /debug/watchpoint` | `className` (required), `field` (required), `access`, `modify` |
-| `cloudlib_debug_watchpoint_remove` | `POST /debug/watchpoint/remove` | `id` (required) |
-| `cloudlib_debug_watchpoints` | `GET /debug/watchpoints` | — |
-| `cloudlib_debug_events` | `GET /debug/events` | `after` (cursor seq), `limit` (default 200, max 500) |
-| `cloudlib_debug_frames` | `GET /debug/frames` | `event` (required; seq) |
-| `cloudlib_debug_resume` | `POST /debug/resume` | — |
-| `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path`, `fieldOnly` |
-| `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required) |
-| `cloudlib_debug_tracks` | `GET /debug/tracks` | — |
+| `cloudlib_debug_scope_open` | `POST /debug/scope` | `name`, `ttlSeconds` (default 600, 0 = never, max 3600) |
+| `cloudlib_debug_scope_close` | `POST /debug/scope/close` | `scope` (required), `token` (required) |
+| `cloudlib_debug_scopes` | `GET /debug/scopes` | — |
+| `cloudlib_debug_attach` | `POST /debug/attach` | `scope`, `token` |
+| `cloudlib_debug_detach` | `POST /debug/detach` | `scope`, `token` |
+| `cloudlib_debug_status` | `GET /debug/status` | `scope`, `token` |
+| `cloudlib_debug_breakpoint_add` | `POST /debug/breakpoint` | `className` (required), `line`, `method`, `hold` (default `false`), `scope`, `token` |
+| `cloudlib_debug_breakpoint_remove` | `POST /debug/breakpoint/remove` | `id` (required), `scope`, `token` |
+| `cloudlib_debug_breakpoints` | `GET /debug/breakpoints` | `scope`, `token` |
+| `cloudlib_debug_watchpoint_add` | `POST /debug/watchpoint` | `className` (required), `field` (required), `access`, `modify`, `scope`, `token` |
+| `cloudlib_debug_watchpoint_remove` | `POST /debug/watchpoint/remove` | `id` (required), `scope`, `token` |
+| `cloudlib_debug_watchpoints` | `GET /debug/watchpoints` | `scope`, `token` |
+| `cloudlib_debug_events` | `GET /debug/events` | `after` (cursor seq), `limit` (default 200, max 500), `scope`, `token` |
+| `cloudlib_debug_frames` | `GET /debug/frames` | `event` (required; seq), `scope`, `token` |
+| `cloudlib_debug_resume` | `POST /debug/resume` | `scope`, `token` |
+| `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path`, `fieldOnly`, `scope`, `token` |
+| `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required), `scope`, `token` |
+| `cloudlib_debug_tracks` | `GET /debug/tracks` | `scope`, `token` |
 
 `cloudlib_jvm_threads` lists the live threads (counts, deadlocked ids, and per-thread
 `id`/`name`/`state`/`daemon`/`priority`/`clientThread`); `stacks=true` adds each thread's full
@@ -185,7 +188,34 @@ is a cursor poll: pass the previous `latestSeq` as `after` (the log is a bounded
 event on change; `fieldOnly=true` walks declared fields only and refuses getters, so sampling has
 zero behavioural side effects, and every change after the first carries `deltaMs` (milliseconds
 since that tracker's previous change). It needs **no** session and survives a detach.
-`cloudlib_debug_detach` disconnects and forgets the probes and event log.
+`cloudlib_debug_detach` releases this scope's hold and, once no scope holds it, disconnects and
+forgets the probes and event log.
+
+**Scopes — the concurrency discipline.** The debugger is one JVM-wide resource (one probe registry,
+one tracker map, one event ring, one session), but several callers — a main agent and its
+subagents — may share the one dev client. Without isolation a `detach` by one caller disposes the
+session everyone is using and a `remove` can delete another's probe. So each caller that works
+concurrently opens its own scope with
+`cloudlib_debug_scope_open` and then **passes that `scope` and `token` on every later debug call**:
+
+- `cloudlib_debug_scope_open` returns `{scope, name, token, ttlSeconds}`. **The token is returned
+  exactly once** — `cloudlib_debug_scopes` never lists it — so a caller that loses it can no longer
+  act in that scope. `ttlSeconds` defaults to 600, `0` means never, and anything above 3600 is
+  clamped down to it; a scope that stops being touched is reclaimed automatically along with its
+  probes and trackers.
+- With scope+token, list and event calls (`status`, `breakpoints`, `watchpoints`, `events`,
+  `frames`, `tracks`) return **only that scope's** resources and events; removing or inspecting
+  another scope's resource answers `NOT_FOUND`, never a distinct "forbidden".
+- `attach`/`detach` are reference-counted per scope: one scope's detach releases only its own hold,
+  and the session is really disconnected only once every holder has detached or closed.
+  `resume` with a scope releases only threads its own probes held; without one it releases every
+  held thread.
+- `cloudlib_debug_scope_close` (both arguments required; a wrong token is `NOT_FOUND`, and the
+  implicit default scope 0 cannot be closed) removes that scope's probes and trackers and releases
+  its attach hold — the tidy way to end a subagent's debugging.
+- Omitting `scope` and `token` acts on the shared **default scope 0**, which never expires. That is
+  the pre-scope behaviour and the right choice for a single caller; the adapter omits both from the
+  query/body when unset, so an unscoped call is byte-for-byte the old request.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
@@ -348,6 +378,24 @@ curl -s -X POST "$BASE/debug/track" -H 'Content-Type: application/json' \
 curl -s -X POST "$BASE/debug/breakpoint/remove" -H 'Content-Type: application/json' -d '{"id":1}'
 curl -s -X POST "$BASE/debug/track/remove" -H 'Content-Type: application/json' -d '{"name":"px"}'
 curl -s -X POST "$BASE/debug/detach" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+```
+
+**Debugger scopes** — isolate one caller's probes/events from another's
+
+```bash
+# 1. open a scope; the token comes back exactly once, keep it
+curl -s -X POST "$BASE/debug/scope" -H 'Content-Type: application/json' \
+     -d '{"name":"subagent","ttlSeconds":600}' | python3 -m json.tool
+# 2. pass scope+token on every later call; these see only this scope's resources
+curl -sG "$BASE/debug/breakpoints" -d scope=7 --data-urlencode "token=$TOKEN" | python3 -m json.tool
+curl -s -X POST "$BASE/debug/breakpoint" -H 'Content-Type: application/json' \
+     -d '{"scope":7,"token":"'"$TOKEN"'","className":"...","line":120}' | python3 -m json.tool
+curl -sG "$BASE/debug/events" -d scope=7 --data-urlencode "token=$TOKEN" -d after=0 | python3 -m json.tool
+# see every open scope (tokens are never listed)
+curl -s "$BASE/debug/scopes" | python3 -m json.tool
+# 3. close: removes this scope's probes/trackers and releases its attach hold
+curl -s -X POST "$BASE/debug/scope/close" -H 'Content-Type: application/json' \
+     -d '{"scope":7,"token":"'"$TOKEN"'"}' | python3 -m json.tool
 ```
 
 **Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):

@@ -81,7 +81,9 @@ SERVER_INSTRUCTIONS = (
     "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing; the "
     "cloudlib_world_* quartet reads blocks, nearby entities and the local player; and the "
     "cloudlib_debug_* group drives an in-process JDI debug session (breakpoints, watchpoints, "
-    "event snapshots) plus reflection value trackers that need no session."
+    "event snapshots) plus reflection value trackers that need no session. Several callers "
+    "debugging one client should each open a cloudlib_debug_scope_open and pass its scope+token "
+    "on every debug call."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
@@ -670,16 +672,36 @@ def _h_world_player(args):
     return _proxy("GET", "/world/player")
 
 
+def _h_debug_scope_open(args):
+    return _proxy(
+        "POST",
+        "/debug/scope",
+        body=_body(name=args.get("name"), ttlSeconds=args.get("ttlSeconds")),
+    )
+
+
+def _h_debug_scope_close(args):
+    return _proxy(
+        "POST",
+        "/debug/scope/close",
+        body={"scope": args.get("scope"), "token": args.get("token")},
+    )
+
+
+def _h_debug_scopes(args):
+    return _proxy("GET", "/debug/scopes")
+
+
 def _h_debug_attach(args):
-    return _proxy("POST", "/debug/attach", body={})
+    return _proxy("POST", "/debug/attach", body=_body(scope=args.get("scope"), token=args.get("token")))
 
 
 def _h_debug_detach(args):
-    return _proxy("POST", "/debug/detach", body={})
+    return _proxy("POST", "/debug/detach", body=_body(scope=args.get("scope"), token=args.get("token")))
 
 
 def _h_debug_status(args):
-    return _proxy("GET", "/debug/status")
+    return _proxy("GET", "/debug/status", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
 def _h_debug_breakpoint_add(args):
@@ -687,6 +709,8 @@ def _h_debug_breakpoint_add(args):
         "POST",
         "/debug/breakpoint",
         body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
             className=args.get("className"),
             line=args.get("line"),
             method=args.get("method"),
@@ -696,11 +720,15 @@ def _h_debug_breakpoint_add(args):
 
 
 def _h_debug_breakpoint_remove(args):
-    return _proxy("POST", "/debug/breakpoint/remove", body={"id": args.get("id")})
+    return _proxy(
+        "POST",
+        "/debug/breakpoint/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), id=args.get("id")),
+    )
 
 
 def _h_debug_breakpoints(args):
-    return _proxy("GET", "/debug/breakpoints")
+    return _proxy("GET", "/debug/breakpoints", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
 def _h_debug_watchpoint_add(args):
@@ -708,6 +736,8 @@ def _h_debug_watchpoint_add(args):
         "POST",
         "/debug/watchpoint",
         body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
             className=args.get("className"),
             field=args.get("field"),
             access=args.get("access", False),
@@ -717,23 +747,40 @@ def _h_debug_watchpoint_add(args):
 
 
 def _h_debug_watchpoint_remove(args):
-    return _proxy("POST", "/debug/watchpoint/remove", body={"id": args.get("id")})
+    return _proxy(
+        "POST",
+        "/debug/watchpoint/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), id=args.get("id")),
+    )
 
 
 def _h_debug_watchpoints(args):
-    return _proxy("GET", "/debug/watchpoints")
+    return _proxy("GET", "/debug/watchpoints", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
 def _h_debug_events(args):
-    return _proxy("GET", "/debug/events", query={"after": args.get("after"), "limit": args.get("limit")})
+    return _proxy(
+        "GET",
+        "/debug/events",
+        query={
+            "after": args.get("after"),
+            "limit": args.get("limit"),
+            "scope": args.get("scope"),
+            "token": args.get("token"),
+        },
+    )
 
 
 def _h_debug_frames(args):
-    return _proxy("GET", "/debug/frames", query={"event": args.get("event")})
+    return _proxy(
+        "GET",
+        "/debug/frames",
+        query={"event": args.get("event"), "scope": args.get("scope"), "token": args.get("token")},
+    )
 
 
 def _h_debug_resume(args):
-    return _proxy("POST", "/debug/resume", body={})
+    return _proxy("POST", "/debug/resume", body=_body(scope=args.get("scope"), token=args.get("token")))
 
 
 def _h_debug_track_add(args):
@@ -741,6 +788,8 @@ def _h_debug_track_add(args):
         "POST",
         "/debug/track",
         body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
             name=args.get("name"),
             root=args.get("root"),
             path=args.get("path"),
@@ -750,11 +799,15 @@ def _h_debug_track_add(args):
 
 
 def _h_debug_track_remove(args):
-    return _proxy("POST", "/debug/track/remove", body={"name": args.get("name")})
+    return _proxy(
+        "POST",
+        "/debug/track/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), name=args.get("name")),
+    )
 
 
 def _h_debug_tracks(args):
-    return _proxy("GET", "/debug/tracks")
+    return _proxy("GET", "/debug/tracks", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
 # ---------------------------------------------------------------------------
@@ -910,9 +963,67 @@ _SCHEMA_UITEST_RUN = {
     "additionalProperties": False,
 }
 
-_SCHEMA_DEBUG_BREAKPOINT_ADD = {
+# Every /debug/* tool takes the same optional scope+token pair. A caller that opened a
+# scope with cloudlib_debug_scope_open passes both on every later call to work inside
+# it; a call that names neither acts on the shared default scope 0, which is the
+# pre-scope behaviour and never expires.
+_DEBUG_SCOPE_PROPERTIES = {
+    "scope": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Scope id from cloudlib_debug_scope_open. Pass it together with token to act "
+        "inside that scope; omit both to act on the shared default scope 0. Another scope's "
+        "resource — or a scope whose TTL lapsed — answers NOT_FOUND.",
+    },
+    "token": {
+        "type": "string",
+        "description": "Token returned by cloudlib_debug_scope_open; required whenever scope is "
+        "given. A missing or mismatched token answers NOT_FOUND.",
+    },
+}
+
+
+def _scoped(properties=None, required=()):
+    """A debug tool schema: its own properties plus the shared scope/token pair.
+
+    Leaving scope and token out of the request is how a caller reaches the default
+    scope, so both stay optional here and the handlers omit them when unset.
+    """
+    merged = dict(properties or {})
+    merged.update(_DEBUG_SCOPE_PROPERTIES)
+    schema = {"type": "object", "properties": merged, "additionalProperties": False}
+    if required:
+        schema["required"] = list(required)
+    return schema
+
+
+# The debug tools whose only parameters are the scope pair (attach, detach, status,
+# breakpoints, watchpoints, resume, tracks).
+_SCHEMA_DEBUG_SCOPED_EMPTY = _scoped()
+
+_SCHEMA_DEBUG_SCOPE_OPEN = {
     "type": "object",
     "properties": {
+        "name": {
+            "type": "string",
+            "description": "Display name for the scope, shown in cloudlib_debug_scopes. Blank or "
+            "omitted becomes 'scope-<id>'.",
+        },
+        "ttlSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How long the scope survives without a call: server default 600, 0 means "
+            "never, and anything above 3600 is clamped down to it. A scope that stops being touched "
+            "is reclaimed along with its probes and trackers.",
+        },
+    },
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_SCOPE_CLOSE = _scoped(required=["scope", "token"])
+
+_SCHEMA_DEBUG_BREAKPOINT_ADD = _scoped(
+    {
         "className": {
             "type": "string",
             "description": "Fully qualified class to break in, e.g. 'dev.vfyjxf.cloudlib.api.ui.Scene'.",
@@ -936,26 +1047,22 @@ _SCHEMA_DEBUG_BREAKPOINT_ADD = {
             "A hold on the client thread stalls the game until resume.",
         },
     },
-    "required": ["className"],
-    "additionalProperties": False,
-}
+    ["className"],
+)
 
-_SCHEMA_DEBUG_BREAKPOINT_REMOVE = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_BREAKPOINT_REMOVE = _scoped(
+    {
         "id": {
             "type": "integer",
             "description": "Breakpoint id from cloudlib_debug_breakpoint_add or "
             "cloudlib_debug_breakpoints. An unknown id answers NOT_FOUND.",
         },
     },
-    "required": ["id"],
-    "additionalProperties": False,
-}
+    ["id"],
+)
 
-_SCHEMA_DEBUG_WATCHPOINT_ADD = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_WATCHPOINT_ADD = _scoped(
+    {
         "className": {
             "type": "string",
             "description": "Fully qualified class owning the field, e.g. 'dev.vfyjxf.cloudlib.api.ui.Scene'.",
@@ -972,26 +1079,22 @@ _SCHEMA_DEBUG_WATCHPOINT_ADD = {
             "description": "Report writes of the field. At least one of access or modify must be true.",
         },
     },
-    "required": ["className", "field"],
-    "additionalProperties": False,
-}
+    ["className", "field"],
+)
 
-_SCHEMA_DEBUG_WATCHPOINT_REMOVE = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_WATCHPOINT_REMOVE = _scoped(
+    {
         "id": {
             "type": "integer",
             "description": "Watchpoint id from cloudlib_debug_watchpoint_add or "
             "cloudlib_debug_watchpoints. An unknown id answers NOT_FOUND.",
         },
     },
-    "required": ["id"],
-    "additionalProperties": False,
-}
+    ["id"],
+)
 
-_SCHEMA_DEBUG_EVENTS = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_EVENTS = _scoped(
+    {
         "after": {
             "type": "integer",
             "minimum": 0,
@@ -1004,13 +1107,11 @@ _SCHEMA_DEBUG_EVENTS = {
             "minimum": 1,
             "description": "Maximum events to return (server default 200, capped at 500).",
         },
-    },
-    "additionalProperties": False,
-}
+    }
+)
 
-_SCHEMA_DEBUG_FRAMES = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_FRAMES = _scoped(
+    {
         "event": {
             "type": "integer",
             "minimum": 1,
@@ -1018,13 +1119,11 @@ _SCHEMA_DEBUG_FRAMES = {
             "unknown sequence answers NOT_FOUND.",
         },
     },
-    "required": ["event"],
-    "additionalProperties": False,
-}
+    ["event"],
+)
 
-_SCHEMA_DEBUG_TRACK_ADD = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_TRACK_ADD = _scoped(
+    {
         "name": {
             "type": "string",
             "description": "Name for the tracker; it is the key for cloudlib_debug_track_remove and "
@@ -1049,22 +1148,19 @@ _SCHEMA_DEBUG_TRACK_ADD = {
             "BAD_REQUEST here.",
         },
     },
-    "required": ["name", "root"],
-    "additionalProperties": False,
-}
+    ["name", "root"],
+)
 
-_SCHEMA_DEBUG_TRACK_REMOVE = {
-    "type": "object",
-    "properties": {
+_SCHEMA_DEBUG_TRACK_REMOVE = _scoped(
+    {
         "name": {
             "type": "string",
             "description": "Tracker name from cloudlib_debug_track_add. An unknown name answers "
             "NOT_FOUND.",
         },
     },
-    "required": ["name"],
-    "additionalProperties": False,
-}
+    ["name"],
+)
 
 TOOL_GROUPS = {
     "core": [
@@ -1231,30 +1327,67 @@ TOOL_GROUPS = {
     ],
     "debug": [
         (
+            "cloudlib_debug_scope_open",
+            "Open an isolated debug scope and get its {scope, name, token, ttlSeconds}. Call this "
+            "FIRST when several callers (a main agent and its subagents) debug the same client "
+            "concurrently: every later cloudlib_debug_* call then carries that scope and token, so "
+            "each caller only sees and removes its own breakpoints, watchpoints, trackers, events "
+            "and attach hold. The token is returned exactly once here and is never listed again, so "
+            "keep it. ttlSeconds is how long the scope survives without a call (default 600, 0 = "
+            "never, clamped to 3600); a lapsed scope is reclaimed together with its resources. "
+            "Omitting scope and token on later calls acts on the shared default scope 0 instead — "
+            "the pre-scope behaviour — which never expires and is what a single caller should use.",
+            _SCHEMA_DEBUG_SCOPE_OPEN,
+            _h_debug_scope_open,
+        ),
+        (
+            "cloudlib_debug_scope_close",
+            "Close a scope and clean up everything it owns: its probes and trackers are removed and "
+            "its attach hold is released. Returns {scope, closed, probesRemoved, trackersRemoved, "
+            "attachReleased}. Both scope and token are required, and a mismatched token answers "
+            "NOT_FOUND (so an id alone cannot close another caller's scope). The default scope 0 "
+            "cannot be closed. Closing is the tidy way to end a subagent's debugging.",
+            _SCHEMA_DEBUG_SCOPE_CLOSE,
+            _h_debug_scope_close,
+        ),
+        (
+            "cloudlib_debug_scopes",
+            "List the open named scopes: per entry {scope, name, createdAtMs, lastSeenAtMs, "
+            "ttlSeconds, breakpoints, watchpoints, tracks, attachHeld}. Tokens are never listed. "
+            "The implicit default scope 0 is not shown. Use it to see who else is attached, which "
+            "scope is holding the session, and what is still registered before closing a scope.",
+            _SCHEMA_EMPTY,
+            _h_debug_scopes,
+        ),
+        (
             "cloudlib_debug_attach",
             "Connect the in-process debugger to this JVM's JDWP listener (the harness client is "
             "launched with -agentlib:jdwp; its port is the cloudlib.debug.jdwpPort system property, "
             "default 8791) and start the event reader. Idempotent — an already attached session is "
             "returned unchanged. Returns {attached, jdwpPort}; a JVM launched without the JDWP flag "
-            "answers INTERNAL with the launch guidance. Attach before any session-bound debug call.",
-            _SCHEMA_EMPTY,
+            "answers INTERNAL with the launch guidance. Attach before any session-bound debug call. "
+            "Attach is reference-counted per scope: pass scope+token to hold it for your scope, and "
+            "it is only really disconnected once every holder has detached or closed.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_attach,
         ),
         (
             "cloudlib_debug_detach",
-            "Disconnect the debug session, deleting every breakpoint and watchpoint request and "
-            "forgetting every recorded event. Returns {attached:false, detached:true}; answers "
-            "NOT_RUNNING when nothing is attached. Value trackers survive a detach — they need no "
-            "session.",
-            _SCHEMA_EMPTY,
+            "Release this scope's hold on the debug session; the session is only really disconnected "
+            "(probes and event log dropped) once no scope still holds it. Returns "
+            "{attached:false, detached:true}; answers NOT_RUNNING when nothing is attached. Pass "
+            "scope+token to release only your own hold and leave other callers attached. Value "
+            "trackers survive a detach — they need no session.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_detach,
         ),
         (
             "cloudlib_debug_status",
             "Whether a session is attached, the JDWP port it is on, and the current breakpoints[], "
             "watchpoints[] and tracks[]. Works with or without a session (tracks need none); use it "
-            "to re-read the probe state after a hit.",
-            _SCHEMA_EMPTY,
+            "to re-read the probe state after a hit. With scope+token it reports only that scope's "
+            "probes; unscoped it reports the default scope's.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_status,
         ),
         (
@@ -1265,7 +1398,8 @@ TOOL_GROUPS = {
             "keeps the hitting thread suspended until cloudlib_debug_resume — a hold on the client "
             "thread stalls the game — while hold=false captures the snapshot and releases it. A line "
             "breakpoint needs the class to carry line-number information (not compiled with -g:none)."
-            " Needs an attached session (NOT_RUNNING otherwise).",
+            " Needs an attached session (NOT_RUNNING otherwise). Pass scope+token so the breakpoint "
+            "belongs to your scope and only you can list or remove it.",
             _SCHEMA_DEBUG_BREAKPOINT_ADD,
             _h_debug_breakpoint_add,
         ),
@@ -1273,22 +1407,24 @@ TOOL_GROUPS = {
             "cloudlib_debug_breakpoint_remove",
             "Delete one breakpoint and its requests, by the id from cloudlib_debug_breakpoint_add. "
             "Returns the remaining breakpoints; an unknown id answers NOT_FOUND. Needs an attached "
-            "session.",
+            "session. Pass the same scope+token that created it — a breakpoint owned by another "
+            "scope is not found here and cannot be removed.",
             _SCHEMA_DEBUG_BREAKPOINT_REMOVE,
             _h_debug_breakpoint_remove,
         ),
         (
             "cloudlib_debug_breakpoints",
             "Every registered breakpoint with its id, target and state (PENDING/ARMED/FAILED). Needs "
-            "an attached session.",
-            _SCHEMA_EMPTY,
+            "an attached session. Returns only the calling scope's breakpoints.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_breakpoints,
         ),
         (
             "cloudlib_debug_watchpoint_add",
             "Watch a field on className for access (reads) and/or modification (writes); at least "
             "one of the two must be true. Same pending-until-the-class-loads terms as a breakpoint, "
-            "and the same {id, state}. Needs an attached session; neither flag set answers BAD_REQUEST.",
+            "and the same {id, state}. Needs an attached session; neither flag set answers BAD_REQUEST. "
+            "Pass scope+token to own the watchpoint.",
             _SCHEMA_DEBUG_WATCHPOINT_ADD,
             _h_debug_watchpoint_add,
         ),
@@ -1296,15 +1432,17 @@ TOOL_GROUPS = {
             "cloudlib_debug_watchpoint_remove",
             "Delete one watchpoint and its requests, by the id from cloudlib_debug_watchpoint_add. "
             "Returns the remaining watchpoints; an unknown id answers NOT_FOUND. Needs an attached "
-            "session.",
+            "session. Pass the same scope+token that created it; another scope's watchpoint is "
+            "NOT_FOUND here.",
             _SCHEMA_DEBUG_WATCHPOINT_REMOVE,
             _h_debug_watchpoint_remove,
         ),
         (
             "cloudlib_debug_watchpoints",
             "Every registered watchpoint with its id, field, access/modify flags and state "
-            "(PENDING/ARMED/FAILED). Needs an attached session.",
-            _SCHEMA_EMPTY,
+            "(PENDING/ARMED/FAILED). Needs an attached session. Returns only the calling scope's "
+            "watchpoints.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_watchpoints,
         ),
         (
@@ -1313,7 +1451,8 @@ TOOL_GROUPS = {
             "events with a sequence number greater than after, oldest first, plus latestSeq. Poll by "
             "passing the previous call's latestSeq as after — the log is a bounded ring buffer, so an "
             "old cursor may have been overwritten. limit defaults to 200 and is capped at 500. Needs "
-            "an attached session.",
+            "an attached session. Returns only the calling scope's events, so pass the same scope "
+            "you set the probes with.",
             _SCHEMA_DEBUG_EVENTS,
             _h_debug_events,
         ),
@@ -1322,16 +1461,18 @@ TOOL_GROUPS = {
             "The stored hit snapshot of one event (its seq from cloudlib_debug_events): the probe, "
             "the thread, the hit location {class, method, line} and up to 8 frames with their locals, "
             "exactly as captured at the hit. Use it to inspect the state a breakpoint or watchpoint "
-            "fired in; an unknown sequence answers NOT_FOUND. Needs an attached session.",
+            "fired in; an unknown sequence — or one belonging to another scope — answers NOT_FOUND. "
+            "Needs an attached session.",
             _SCHEMA_DEBUG_FRAMES,
             _h_debug_frames,
         ),
         (
             "cloudlib_debug_resume",
-            "Release every thread held by a hold=true probe. Returns {resumed:<n>} — the number of "
-            "threads released. Call it after inspecting the snapshot of a hold hit, or the client "
-            "thread stays suspended and the game does not tick. Needs an attached session.",
-            _SCHEMA_EMPTY,
+            "Release threads suspended by a hold=true probe. Returns {resumed:<n>}. Call it after "
+            "inspecting the snapshot of a hold hit, or the client thread stays suspended and the "
+            "game does not tick. With scope it releases only threads your own probes held; without "
+            "it, every held thread. Needs an attached session.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_resume,
         ),
         (
@@ -1343,21 +1484,24 @@ TOOL_GROUPS = {
             "exists. Pass fieldOnly=true to walk declared fields only and refuse getters, so "
             "sampling has zero behavioural side effects. Returns {name, root, path, fieldOnly}; "
             "each change after the first carries deltaMs, the milliseconds since the tracker's "
-            "previous change. Trackers are plain reflection and do NOT need an attached session.",
+            "previous change. Trackers are plain reflection and do NOT need an attached session; "
+            "pass scope+token to own the tracker.",
             _SCHEMA_DEBUG_TRACK_ADD,
             _h_debug_track_add,
         ),
         (
             "cloudlib_debug_track_remove",
-            "Remove the tracker with this name. Returns {name, removed}; an unknown name answers "
-            "NOT_FOUND. Needs no attached session.",
+            "Remove the tracker with this name. Returns {name, removed}; an unknown name — or one "
+            "owned by another scope — answers NOT_FOUND. Needs no attached session; pass the same "
+            "scope+token that created it.",
             _SCHEMA_DEBUG_TRACK_REMOVE,
             _h_debug_track_remove,
         ),
         (
             "cloudlib_debug_tracks",
-            "Every registered tracker with its name, root and path. Needs no attached session.",
-            _SCHEMA_EMPTY,
+            "Every registered tracker with its name, root and path. Needs no attached session. "
+            "Returns only the calling scope's trackers.",
+            _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_tracks,
         ),
     ],

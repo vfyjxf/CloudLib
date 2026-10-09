@@ -54,3 +54,16 @@ the layer topics hold them).
   defect is intentional; the subagent honoured it and flagged the stale comment-per-second wording
   as a secondary observation instead of patching.
 - **Budget.** 5890/8192 bytes; `kb_check.py` PASS, 0 failures, 0 warnings.
+
+## Addendum 2026-10-10 — the playbook goes scoped
+
+- **What changed.** The playbook's flows now open a scope first and carry `scope`/`token` on every
+  call; the cleanup step closes the scope instead of naked detach; the orchestration contract
+  tells the main agent to hand each subagent its own scope. "One JVM, many debuggers" replaces the
+  old single-tenant wording: the attach refcount and per-scope event filtering are what make a
+  main agent plus subagents safe on one dev client.
+- **Why.** Scopes (see the 09 addendum of the same date) turned the debugger from a
+  last-one-detaches-wins resource into isolated lanes; a playbook written before scopes would
+  teach subagents to stomp on each other's probes.
+- **Budget.** 10 stays within its 8192 budget after the rewrite; `kb_check.py` PASS recorded with
+  09 above.

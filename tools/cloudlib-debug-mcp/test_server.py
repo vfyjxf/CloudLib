@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 33
+EXPECTED_TOOL_COUNT = 36
 
 
 def _rpc_lines():
@@ -196,7 +196,10 @@ class ToolsListSubprocessTest(unittest.TestCase):
         self.assertEqual(entity["inputSchema"]["required"], ["id"])
 
         debug_names = [name for name in names if name.startswith("cloudlib_debug_")]
-        self.assertEqual(len(debug_names), 15)
+        self.assertEqual(len(debug_names), 18)
+        self.assertIn("cloudlib_debug_scope_open", names)
+        self.assertIn("cloudlib_debug_scope_close", names)
+        self.assertIn("cloudlib_debug_scopes", names)
         self.assertIn("cloudlib_debug_attach", names)
         self.assertIn("cloudlib_debug_frames", names)
         self.assertIn("cloudlib_debug_track_add", names)
@@ -205,11 +208,24 @@ class ToolsListSubprocessTest(unittest.TestCase):
         self.assertEqual(breakpoint_add["inputSchema"]["required"], ["className"])
         self.assertEqual(
             sorted(breakpoint_add["inputSchema"]["properties"]),
-            ["className", "hold", "line", "method"],
+            ["className", "hold", "line", "method", "scope", "token"],
         )
 
         watchpoint_add = next(tool for tool in tools if tool["name"] == "cloudlib_debug_watchpoint_add")
         self.assertEqual(watchpoint_add["inputSchema"]["required"], ["className", "field"])
+
+        scope_close = next(tool for tool in tools if tool["name"] == "cloudlib_debug_scope_close")
+        self.assertEqual(scope_close["inputSchema"]["required"], ["scope", "token"])
+
+        # Every scoped debug tool offers scope+token; only scope_close requires them.
+        unscoped = {"cloudlib_debug_scope_open", "cloudlib_debug_scopes"}
+        for tool in tools:
+            if tool["name"].startswith("cloudlib_debug_") and tool["name"] not in unscoped:
+                properties = tool["inputSchema"]["properties"]
+                self.assertIn("scope", properties, tool["name"])
+                self.assertIn("token", properties, tool["name"])
+                if tool["name"] != "cloudlib_debug_scope_close":
+                    self.assertNotIn("scope", tool["inputSchema"].get("required", []), tool["name"])
 
     def test_survives_ascii_stdio_encoding(self):
         env = dict(os.environ)
@@ -458,7 +474,9 @@ class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
         server._h_debug_status({})
 
         self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/status"))
-        self.assertEqual(calls[0][2], {})
+        # _request drops None, so an unscoped call sends no scope/token params at all.
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertIs(calls[0][2]["token"], None)
 
     def test_breakpoint_add_sends_line_and_hold(self):
         calls = self.capture(self.ENVELOPE)
@@ -527,7 +545,8 @@ class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
         server._h_debug_events({"after": 17, "limit": 50})
 
         self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/events"))
-        self.assertEqual(calls[0][2], {"after": 17, "limit": 50})
+        self.assertEqual(calls[0][2]["after"], 17)
+        self.assertEqual(calls[0][2]["limit"], 50)
 
     def test_events_omits_absent_cursor_and_limit(self):
         calls = self.capture(self.ENVELOPE)
@@ -553,7 +572,8 @@ class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
         server._h_debug_frames({"event": 4})
 
         self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/frames"))
-        self.assertEqual(calls[0][2], {"event": 4})
+        self.assertEqual(calls[0][2]["event"], 4)
+        self.assertIs(calls[0][2]["scope"], None)
 
     def test_resume_is_a_bare_post(self):
         calls = self.capture(self.ENVELOPE)
@@ -626,6 +646,149 @@ class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
             json.loads(opener.bodies[0].decode("utf-8")),
             {"className": "a.B", "line": 42, "hold": True},
         )
+
+
+class DebugScopeTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 12, "data": {}}
+    SCOPE = {"scope": 7, "token": "11111111-2222-3333-4444-555555555555"}
+
+    def test_scope_open_posts_name_and_ttl(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_scope_open({"name": "subagent", "ttlSeconds": 120})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/scope"))
+        self.assertEqual(calls[0][3], {"name": "subagent", "ttlSeconds": 120})
+
+    def test_scope_open_omits_absent_name_and_ttl(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_scope_open({})
+
+        # The server then applies name 'scope-<id>' and ttlSeconds 600.
+        self.assertEqual(calls[0][3], {})
+
+    def test_scope_close_posts_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_scope_close({"scope": 7, "token": "tok"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/scope/close"))
+        self.assertEqual(calls[0][3], {"scope": 7, "token": "tok"})
+
+    def test_scopes_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_debug_scopes({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/scopes"))
+        self.assertEqual(calls[0][2], {})
+        self.assertFalse(result["isError"])
+
+    def test_post_tools_omit_absent_scope_and_token(self):
+        # attach/detach/resume are body-only, so an unscoped call is still an empty body.
+        for handler in (server._h_debug_attach, server._h_debug_detach, server._h_debug_resume):
+            with self.subTest(handler=handler.__name__):
+                calls = self.capture(self.ENVELOPE)
+                handler({})
+                self.assertEqual(calls[0][3], {})
+
+    def test_get_tools_omit_absent_scope_and_token(self):
+        for handler, args in (
+            (server._h_debug_status, {}),
+            (server._h_debug_breakpoints, {}),
+            (server._h_debug_watchpoints, {}),
+            (server._h_debug_tracks, {}),
+            (server._h_debug_events, {}),
+            (server._h_debug_frames, {"event": 4}),
+        ):
+            with self.subTest(handler=handler.__name__):
+                calls = self.capture(self.ENVELOPE)
+                handler(args)
+                # _request drops None, so neither scope nor token reaches the URL.
+                self.assertIs(calls[0][2]["scope"], None)
+                self.assertIs(calls[0][2]["token"], None)
+
+    def test_scoped_get_url_carries_scope_and_token(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_debug_breakpoints(dict(self.SCOPE))
+
+        self.assertEqual(
+            opener.urls,
+            [
+                "http://127.0.0.1:8790/debug/breakpoints?scope=7"
+                "&token=11111111-2222-3333-4444-555555555555"
+            ],
+        )
+
+    def test_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_attach(dict(self.SCOPE))
+
+        self.assertEqual(
+            calls[0][3],
+            {"scope": 7, "token": "11111111-2222-3333-4444-555555555555"},
+        )
+
+    def test_scoped_breakpoint_add_merges_scope_with_its_own_fields(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add(dict(self.SCOPE, className="a.B", line=3))
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "scope": 7,
+                "token": "11111111-2222-3333-4444-555555555555",
+                "className": "a.B",
+                "line": 3,
+                "hold": False,
+            },
+        )
+
+    def test_scoped_events_keeps_cursor_and_scope(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_events(dict(self.SCOPE, after=9, limit=25))
+
+        self.assertEqual(
+            calls[0][2],
+            {"after": 9, "limit": 25, "scope": 7, "token": "11111111-2222-3333-4444-555555555555"},
+        )
+
+    def test_scoped_track_add_merges_scope_with_its_own_fields(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_add(dict(self.SCOPE, name="px", root="player", path="position.x"))
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "scope": 7,
+                "token": "11111111-2222-3333-4444-555555555555",
+                "name": "px",
+                "root": "player",
+                "path": "position.x",
+            },
+        )
+
+    def test_scoped_remove_tools_merge_scope_with_their_key(self):
+        for handler, key, value in (
+            (server._h_debug_breakpoint_remove, "id", 3),
+            (server._h_debug_watchpoint_remove, "id", 9),
+            (server._h_debug_track_remove, "name", "px"),
+        ):
+            with self.subTest(handler=handler.__name__):
+                calls = self.capture(self.ENVELOPE)
+                handler(dict(self.SCOPE, **{key: value}))
+                self.assertEqual(
+                    calls[0][3],
+                    {"scope": 7, "token": "11111111-2222-3333-4444-555555555555", key: value},
+                )
 
 
 class StdioEncodingTest(unittest.TestCase):

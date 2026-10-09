@@ -35,6 +35,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,15 +52,20 @@ import java.util.Map;
  *
  * <p><b>Suspend and hold.</b> Requests suspend the hitting thread only. A hit is captured into
  * {@link DebugEventLog} while that thread is stopped, and the thread is then released unless the
- * probe asked to hold it, in which case it is parked here until {@link #resume()}. Nothing ever
- * suspends the whole VM: the agent surface answers HTTP on other threads and the client thread is
- * frequently the hitting thread, so a global suspend would wedge the debugger's own control path.
+ * probe asked to hold it, in which case it is parked here until a resume: {@link #resumeAll()}
+ * releases every parked thread, {@link #resume(int)} only the ones parked by one scope's probes.
+ * Nothing ever suspends the whole VM: the agent surface answers HTTP on other threads and the
+ * client thread is frequently the hitting thread, so a global suspend would wedge the debugger's
+ * own control path.
  *
  * <p><b>Why a location can be resolved without a suspend.</b> Arming a prepare request runs with
  * {@code SUSPEND_NONE} — see {@link DebugProbes}.
  *
  * <p><b>Detach is not exit.</b> {@link #close()} disposes the mirror, which closes the debugger's
- * connection but leaves the debuggee running; nothing here ever terminates the target VM.
+ * connection but leaves the debuggee running; nothing here ever terminates the target VM. The
+ * listener itself keeps listening, so a later {@link #attach(int, DebugEventLog)} on the same port
+ * succeeds and builds a session as fully functional as the first — a disposed session is discarded,
+ * not a tombstone for the port.
  */
 public final class DebugSession {
 
@@ -81,7 +87,8 @@ public final class DebugSession {
 
     private final Thread reader;
 
-    private final List<ThreadReference> held = new ArrayList<>();
+    /** The threads a {@code hold} probe parked, each with the scope of the probe that parked it. */
+    private final Map<ThreadReference, Integer> held = new LinkedHashMap<>();
 
     private volatile boolean closed;
 
@@ -97,10 +104,10 @@ public final class DebugSession {
 
     /**
      * Attaches to the JDWP listener on {@code jdwpPort} on loopback and starts consuming its
-     * events.
+     * events. The listener outlives every session it serves, so this may be called again after an
+     * earlier session was disposed.
      *
-     * @throws IOException when the listener is unreachable or the connector rejects the address —
-     *     including the case of a listener that has already served a debugger and gone away
+     * @throws IOException when the listener is unreachable or the connector rejects the address
      */
     public static DebugSession attach(int jdwpPort, DebugEventLog events) throws IOException {
         AttachingConnector connector = socketConnector();
@@ -130,49 +137,85 @@ public final class DebugSession {
     }
 
     /** {@code {attached, jdwpPort, breakpoints, watchpoints}} — the session's own half of status. */
-    public JsonObject status() {
+    public JsonObject status(int scope) {
         JsonObject data = new JsonObject();
         data.addProperty("attached", true);
         data.addProperty("jdwpPort", jdwpPort);
-        data.add("breakpoints", probes.breakpointsArray());
-        data.add("watchpoints", probes.watchpointsArray());
+        data.add("breakpoints", probes.breakpointsArray(scope));
+        data.add("watchpoints", probes.watchpointsArray(scope));
         return data;
     }
 
-    /** Registers a breakpoint; see {@link DebugProbes#addBreakpoint}. */
-    public AgentResult addBreakpoint(String className, @Nullable Integer line, @Nullable String method, boolean hold) {
-        return probes.addBreakpoint(className, line, method, hold);
+    /** Registers a breakpoint for {@code scope}; see {@link DebugProbes#addBreakpoint}. */
+    public AgentResult addBreakpoint(
+        int scope,
+        String className,
+        @Nullable Integer line,
+        @Nullable String method,
+        boolean hold
+    ) {
+        return probes.addBreakpoint(scope, className, line, method, hold);
     }
 
-    /** Deletes one breakpoint. */
-    public AgentResult removeBreakpoint(int id) {
-        return probes.removeBreakpoint(id);
+    /** Deletes one breakpoint owned by {@code scope}. */
+    public AgentResult removeBreakpoint(int scope, int id) {
+        return probes.removeBreakpoint(scope, id);
     }
 
-    /** Every registered breakpoint. */
-    public AgentResult breakpoints() {
-        return AgentResult.ok(probes.breakpointsResponse());
+    /** Every breakpoint owned by {@code scope}. */
+    public AgentResult breakpoints(int scope) {
+        return AgentResult.ok(probes.breakpointsResponse(scope));
     }
 
-    /** Registers a watchpoint; see {@link DebugProbes#addWatchpoint}. */
-    public AgentResult addWatchpoint(String className, String field, boolean access, boolean modify) {
-        return probes.addWatchpoint(className, field, access, modify);
+    /** How many breakpoints {@code scope} owns. */
+    public int breakpointCount(int scope) {
+        return probes.breakpointCount(scope);
     }
 
-    /** Deletes one watchpoint. */
-    public AgentResult removeWatchpoint(int id) {
-        return probes.removeWatchpoint(id);
+    /** Registers a watchpoint for {@code scope}; see {@link DebugProbes#addWatchpoint}. */
+    public AgentResult addWatchpoint(int scope, String className, String field, boolean access, boolean modify) {
+        return probes.addWatchpoint(scope, className, field, access, modify);
     }
 
-    /** Every registered watchpoint. */
-    public AgentResult watchpoints() {
-        return AgentResult.ok(probes.watchpointsResponse());
+    /** Deletes one watchpoint owned by {@code scope}. */
+    public AgentResult removeWatchpoint(int scope, int id) {
+        return probes.removeWatchpoint(scope, id);
     }
 
-    /** Releases every thread held by a {@code hold} breakpoint. */
-    public AgentResult resume() {
+    /** Every watchpoint owned by {@code scope}. */
+    public AgentResult watchpoints(int scope) {
+        return AgentResult.ok(probes.watchpointsResponse(scope));
+    }
+
+    /** How many watchpoints {@code scope} owns. */
+    public int watchpointCount(int scope) {
+        return probes.watchpointCount(scope);
+    }
+
+    /** Deletes every probe owned by {@code scope} and returns how many went. */
+    public int removeProbes(int scope) {
+        return probes.removeByScope(scope);
+    }
+
+    /**
+     * Releases every thread parked by a {@code hold} probe, whoever's scope it was — the safety
+     * valve an operator reaches for when a session is wedged. A scoped call releases only the
+     * threads parked by that scope's probes; see {@link #resume(int)}.
+     */
+    public AgentResult resumeAll() {
         JsonObject data = new JsonObject();
         data.addProperty("resumed", releaseHeld());
+        return AgentResult.ok(data);
+    }
+
+    /**
+     * Releases only the threads parked by {@code scope}'s probes. Threads are tracked per thread
+     * reference, so a scope that parked nothing resumes nothing; drops into the same shape as
+     * {@link #resumeAll()}.
+     */
+    public AgentResult resume(int scope) {
+        JsonObject data = new JsonObject();
+        data.addProperty("resumed", releaseHeld(scope));
         return AgentResult.ok(data);
     }
 
@@ -184,7 +227,7 @@ public final class DebugSession {
     public void close() {
         closed = true;
         probes.clear();
-        resume();
+        resumeAll();
         try {
             vm.dispose();
         } catch (RuntimeException ignored) {
@@ -212,7 +255,7 @@ public final class DebugSession {
     private int releaseHeld() {
         List<ThreadReference> parked;
         synchronized (held) {
-            parked = List.copyOf(held);
+            parked = List.copyOf(held.keySet());
             held.clear();
         }
         if (parked.isEmpty()) {
@@ -224,6 +267,34 @@ public final class DebugSession {
             // The VM is gone; its threads went with it.
         }
         return parked.size();
+    }
+
+    /**
+     * Resumes only the threads parked by {@code scope}'s probes. Each thread is resumed through its
+     * own reference, because {@code VirtualMachine.resume()} would also release every other scope's
+     * parked thread — which is exactly the isolation a scoped resume exists to keep. A thread whose
+     * reference has gone stale is already running, so a failure is not reported.
+     */
+    private int releaseHeld(int scope) {
+        List<ThreadReference> mine = new ArrayList<>();
+        synchronized (held) {
+            var entries = held.entrySet().iterator();
+            while (entries.hasNext()) {
+                Map.Entry<ThreadReference, Integer> entry = entries.next();
+                if (entry.getValue() == scope) {
+                    mine.add(entry.getKey());
+                    entries.remove();
+                }
+            }
+        }
+        for (ThreadReference thread : mine) {
+            try {
+                thread.resume();
+            } catch (RuntimeException ignored) {
+                // Already running, or the connection went away; both mean nothing left to release.
+            }
+        }
+        return mine.size();
     }
 
     /**
@@ -319,6 +390,7 @@ public final class DebugSession {
      */
     private boolean capture(String kind, EventRequest request, ThreadReference thread, JsonObject extra) {
         DebugProbes.Hit hit = probes.hitOf(request);
+        int scope = hit == null ? -1 : hit.scope();
         JsonObject payload = new JsonObject();
         payload.addProperty("probeId", hit == null ? -1 : hit.probeId());
         payload.addProperty("thread", threadName(thread));
@@ -329,14 +401,12 @@ public final class DebugSession {
         for (String name : extra.keySet()) {
             payload.add(name, extra.get(name));
         }
-        events.record(kind, payload);
+        events.record(kind, scope, payload);
         if (hit == null || !hit.hold()) {
             return false;
         }
         synchronized (held) {
-            if (!held.contains(thread)) {
-                held.add(thread);
-            }
+            held.putIfAbsent(thread, scope);
         }
         return true;
     }

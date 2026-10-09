@@ -49,6 +49,11 @@ import java.util.Objects;
  * keeps the stamp of its own previous change event, so every change after the first carries
  * {@code deltaMs}, the milliseconds since that previous change. The first change of a tracker has
  * no predecessor to measure against and carries no {@code deltaMs}.
+ *
+ * <p><b>Scopes.</b> A tracker belongs to the scope that registered it, its samples are stamped with
+ * that scope, and its name only has to be unique within it — two callers may both track
+ * {@code "hp"} without colliding. Every read and remove here is filtered by the scope on the call,
+ * so one caller cannot list or delete another's tracker.
  */
 public final class TickTracker {
 
@@ -56,21 +61,21 @@ public final class TickTracker {
 
     private final DebugEventLog events;
 
-    private final Map<String, Tracker> trackers = new LinkedHashMap<>();
+    private final Map<TrackerKey, Tracker> trackers = new LinkedHashMap<>();
 
     TickTracker(DebugEventLog events) {
         this.events = events;
     }
 
     /**
-     * Registers a tracker, evaluating it once so that an unknown root or an unresolvable path is
-     * rejected here.
+     * Registers a tracker for {@code scope}, evaluating it once so that an unknown root or an
+     * unresolvable path is rejected here.
      *
      * @param fieldOnly {@code true} to resolve the path through declared fields only, so no getter
      *     the path names is ever invoked
      * @return the tracker's descriptor, or {@link AgentErrors#badRequest}
      */
-    public AgentResult add(String name, String root, String path, boolean fieldOnly) {
+    public AgentResult add(int scope, String name, String root, String path, boolean fieldOnly) {
         if (name.isBlank()) {
             return AgentResult.error(AgentErrors.badRequest, "field 'name' is blank");
         }
@@ -82,20 +87,21 @@ public final class TickTracker {
                     .error(AgentErrors.badRequest, "the tracker root or path does not resolve: " + describe(e));
         }
         synchronized (trackers) {
-            if (trackers.containsKey(name)) {
+            TrackerKey key = new TrackerKey(scope, name);
+            if (trackers.containsKey(key)) {
                 return AgentResult.error(AgentErrors.badRequest, "a tracker named '" + name + "' already exists");
             }
-            Tracker tracker = new Tracker(name, root, path, fieldOnly);
+            Tracker tracker = new Tracker(scope, name, root, path, fieldOnly);
             tracker.previous = sampled;
-            trackers.put(name, tracker);
+            trackers.put(key, tracker);
             return AgentResult.ok(descriptor(tracker));
         }
     }
 
-    /** Removes one tracker. */
-    public AgentResult remove(String name) {
+    /** Removes one tracker owned by {@code scope}. */
+    public AgentResult remove(int scope, String name) {
         synchronized (trackers) {
-            if (trackers.remove(name) == null) {
+            if (trackers.remove(new TrackerKey(scope, name)) == null) {
                 return AgentResult.error(AgentErrors.notFound, "no tracker named '" + name + "'");
             }
             JsonObject data = new JsonObject();
@@ -105,22 +111,52 @@ public final class TickTracker {
         }
     }
 
-    /** Every tracker with the value it last sampled, wrapped as {@code {tracks: [...]}}. */
-    public AgentResult tracks() {
+    /** Every tracker owned by {@code scope} with the value it last sampled. */
+    public AgentResult tracks(int scope) {
         JsonObject data = new JsonObject();
-        data.add("tracks", tracksArray());
+        data.add("tracks", tracksArray(scope));
         return AgentResult.ok(data);
     }
 
-    /** Every tracker with the value it last sampled. */
-    public JsonArray tracksArray() {
+    /** Every tracker owned by {@code scope} with the value it last sampled. */
+    public JsonArray tracksArray(int scope) {
         JsonArray list = new JsonArray();
         synchronized (trackers) {
             for (Tracker tracker : trackers.values()) {
-                list.add(descriptor(tracker));
+                if (tracker.scope == scope) {
+                    list.add(descriptor(tracker));
+                }
             }
         }
         return list;
+    }
+
+    /** How many trackers {@code scope} owns. */
+    public int count(int scope) {
+        int count = 0;
+        synchronized (trackers) {
+            for (Tracker tracker : trackers.values()) {
+                if (tracker.scope == scope) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** Removes every tracker owned by {@code scope} and returns how many went. */
+    public int removeByScope(int scope) {
+        synchronized (trackers) {
+            int removed = 0;
+            var entries = trackers.entrySet().iterator();
+            while (entries.hasNext()) {
+                if (entries.next().getValue().scope == scope) {
+                    entries.remove();
+                    removed++;
+                }
+            }
+            return removed;
+        }
     }
 
     /**
@@ -152,7 +188,7 @@ public final class TickTracker {
             if (tracker.lastEventAtMs >= 0L) {
                 payload.addProperty("deltaMs", atMs - tracker.lastEventAtMs);
             }
-            events.record(DebugEventLog.kindTrack, payload);
+            events.record(DebugEventLog.kindTrack, tracker.scope, payload);
             tracker.lastEventAtMs = atMs;
             tracker.previous = sampled;
         }
@@ -270,9 +306,13 @@ public final class TickTracker {
         return failure.getClass().getSimpleName() + (message == null ? "" : ": " + message);
     }
 
+    /** The map key that keeps tracker names unique per scope rather than globally. */
+    private record TrackerKey(int scope, String name) {}
+
     /** One registered tracker: what it watches, how it resolves it, and the value it last saw. */
     private static final class Tracker {
 
+        private final int scope;
         private final String name;
         private final String root;
         private final String path;
@@ -282,7 +322,8 @@ public final class TickTracker {
         /** When this tracker's last change event was recorded, or {@code -1} for none yet. */
         private long lastEventAtMs = -1L;
 
-        private Tracker(String name, String root, String path, boolean fieldOnly) {
+        private Tracker(int scope, String name, String root, String path, boolean fieldOnly) {
+            this.scope = scope;
             this.name = name;
             this.root = root;
             this.path = path;

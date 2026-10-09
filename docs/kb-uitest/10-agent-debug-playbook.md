@@ -30,15 +30,14 @@ The escalation for "the HUD shows stale health", one curl per step:
 
 ```bash
 BASE=http://127.0.0.1:8790
-curl -s "$BASE/ui/export?scene=0"                          # 1. look: which route renders it
-curl -s -X POST "$BASE/debug/track" -d '{"name":"hp","root":"player","path":"health","fieldOnly":true}'
-curl -s "$BASE/debug/events?after=0"                       # 2. sample: does it change at all
-curl -s -X POST "$BASE/debug/attach" -d '{}'
-curl -s -X POST "$BASE/debug/watchpoint" -d '{"className":"...","field":"health","modify":true}'
-curl -s "$BASE/debug/events?after=3"                       # 3. watch: the writer's frames
-curl -s -X POST "$BASE/debug/watchpoint/remove" -d '{"id":1}'
-curl -s -X POST "$BASE/debug/track/remove" -d '{"name":"hp"}'
-curl -s -X POST "$BASE/debug/detach" -d '{}'               # 4. always clean up
+curl -s -X POST "$BASE/debug/scope" -d '{"name":"hud-stale-health"}'  # → {scope, token}; every later call carries them
+curl -s "$BASE/ui/export?scene=0"                        # 1. look: which route renders it
+curl -s -X POST "$BASE/debug/track" -d '{"scope":1,"token":"...","name":"hp","root":"player","path":"health","fieldOnly":true}'
+curl -s "$BASE/debug/events?scope=1&token=...&after=0"   # 2. sample: does it change at all
+curl -s -X POST "$BASE/debug/attach" -d '{"scope":1,"token":"..."}'
+curl -s -X POST "$BASE/debug/watchpoint" -d '{"scope":1,"token":"...","className":"...","field":"health","modify":true}'
+curl -s "$BASE/debug/events?scope=1&token=...&after=3"   # 3. watch: the writer's frames
+curl -s -X POST "$BASE/debug/scope/close" -d '{"scope":1,"token":"..."}'  # 4. removes my probes+trackers, releases my hold
 ```
 
 The reference conversation is `scenario:cloudlib.agentDebug`.
@@ -49,10 +48,10 @@ The reference conversation is `scenario:cloudlib.agentDebug`.
 - `hold:true` freezes the hitting thread until `/debug/resume`; never hold the client thread while anything still needs it (screenshots, `/uitest/run`, the picker) — the request queue behind it stops too.
 - A tracker sees one sample per client tick and compares with `equals`: sub-tick flicker is invisible, and a same-object in-place mutation fires nothing — with `fieldOnly` the tracker is side-effect-free but getter-computed values are out of reach.
 - The event ring holds 500 and evicts oldest; poll with `after=<latestSeq>` every time, and treat a gap as lost history, not as nothing happening.
-- Cleanup is part of the session: remove every probe and tracker you added, then detach — leftovers keep firing into the ring and skew the next session.
-- Main agents: do not drive the debugging client interactively yourself. Read this playbook, pick the row, then brief a subagent with (a) the symptom and expected behavior, (b) the suspected screen/route or class, (c) the row chosen, (d) the gate that proves the fix — usually `-PclTest=group:agenttools` or a scenario the subagent writes.
+- Cleanup is part of the session: close your scope (`/debug/scope/close`) — it removes every probe and tracker you own and releases your hold on the debug session. Die before closing and the TTL reaper collects the scope for you; a scope stays alive only while you keep calling through it.
+- Main agents: do not drive the debugging client interactively yourself. Read this playbook, pick the row, then brief a subagent with (a) the symptom and expected behavior, (b) the suspected screen/route or class, (c) the row chosen, (d) the gate that proves the fix — usually `-PclTest=group:agenttools` or a scenario the subagent writes — and (e) the instruction to open a named scope first and close it last.
 - Subagents so briefed: read [08](08-agent-debug-tools.md) or [09](09-agent-jvm-debugger.md) before the first call, run the client's own `/health` first (a stale discovery file lies), and report with `scenario:`-grade evidence — event seqs, routes, screenshots — not impressions.
-- One JVM, one debugger: breakpoints, watchpoints and trackers are global state on the single dev client. Two concurrent debugging efforts collide; the main agent serializes them.
+- One JVM, many debuggers: open a scope before your first probe and pass its `{scope, token}` on every call. Foreign resources answer NOT_FOUND, listings and events show only your own, attach/detach is reference-counted across scopes, and a crashed peer's state is collected when its TTL lapses. `hold:true` still parks a thread for everyone — prefer no-hold, and a scope-less `resume` is the emergency release for all held threads.
 
 ## See also
 
