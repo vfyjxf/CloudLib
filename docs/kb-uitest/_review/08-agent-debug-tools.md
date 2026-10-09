@@ -119,3 +119,27 @@ explains the mechanism, 3-column table, 8169/8192 bytes, 0 CJK, all cross-links 
 - **Budget.** 8186/8192 bytes after swap-outs (the `jvm` row and the `stoppedReason`/refresh
   bullets cost ~700 B; recovered by tightening the inspect/export/report rows, the example block
   and the see-also list). `kb_check.py` PASS, 0 failures, 0 warnings.
+
+## Addendum 2026-10-09 — the world namespace and the serializeNulls wire fix
+
+- **What changed.** Four world endpoints landed: `/world/block?x&y&z` (registry id, block-state
+  properties, block-entity type), `/world/entities[?radius]` (nearest-first roster around the
+  player, default 32, max 256), `/world/entity?id` (rotation, customName, passengers, vehicle,
+  health for living), `/world/player` (food, game mode, xp, both hands). The MCP adapter gained the
+  matching `cloudlib_world_*` group (18 tools total).
+- **Bugs the new scenario caught.** (a) `AgentHttpServer`'s plain `new Gson()` dropped every null
+  member (`blockEntity`, `mainHand`, `customName`, `vehicle`) — fixed with `serializeNulls()`, and
+  the topic now pins that explicit nulls are part of the wire shape. (b) An out-of-range `radius`
+  answered 200+BAD_REQUEST where the malformed `radius=abc` answered 400; resolved as a contract
+  decision: a parseable-but-out-of-range value is a service-level 200 BAD_REQUEST (matching
+  `maxDepth`/`maxMarks`), and only route-level parse failures are 400. The scenario's javadoc pins
+  the distinction.
+- **Coverage.** New scenario `cloudlib.agentWorld` (the group's only `requiresWorld=true` member;
+  the harness enters its fixed-seed superflat world, top solid layer y=-61) — 15 checks over the
+  loopback transport, including the two endpoints pinned to agree via the player's own network id.
+  The group is now 7 scenarios / 85 checks, all green.
+- **Anchors re-verified.** `AgentToolServiceImpl.java:118,133,140,146,148,203,240,246,474,510,546,
+  592,618,645,674,785,833,839,894,914,944,972`; `AgentHttpServer.java:56,140,251,257,269,379,401`.
+- **Budget.** 8191/8192 bytes; the world row cost ~330 B, recovered from the mental-model jvm
+  sentence, the inspect/uitest-report field lists, the example comments and the merged
+  callback-into-server bullet. `kb_check.py` PASS, 0 failures, 0 warnings.

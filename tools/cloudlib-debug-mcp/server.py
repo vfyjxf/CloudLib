@@ -19,19 +19,19 @@ Configuration (environment):
   CLOUDLIB_DEBUG_MCP_DEBUG  set to 1 to log every request/response to stderr
 
 ---------------------------------------------------------------------------
-Extending: adding world.* subtools
+Extending: adding a new subsystem
 ---------------------------------------------------------------------------
 Tools live in TOOL_GROUPS below, grouped by HTTP namespace (core, ui, picker,
-uitest, jvm).  Adding a future subsystem is meant to be mechanical:
+uitest, jvm, world).  Adding a new namespace is meant to be mechanical:
 
-  1. Add a group key ("world") to TOOL_GROUPS.
+  1. Add a group key (e.g. "net") to TOOL_GROUPS.
   2. For each new tool append a 4-tuple
      (name, description, input_schema, handler) with the "cloudlib_" prefix,
-     e.g. ("cloudlib_world_blocks", "Dump loaded chunks.", _SCHEMA_WORLD_BLOCKS,
-     _h_world_blocks).
+     e.g. ("cloudlib_net_connections", "List open sockets.", _SCHEMA_NET_CONNECTIONS,
+     _h_net_connections).
   3. Write the handler as a one-liner over _proxy(), e.g.
-     def _h_world_blocks(args):
-         return _proxy("GET", "/world/blocks", query={"dump": args.get("dump")})
+     def _h_net_connections(args):
+         return _proxy("GET", "/net/connections", query={"dump": args.get("dump")})
 
      Use _proxy for the normal path (it already maps transport failures,
      non-200 statuses and ok=false envelopes onto MCP tool errors).  Only reach
@@ -77,7 +77,8 @@ SERVER_INSTRUCTIONS = (
     "tree, cloudlib_ui_inspect for one element, cloudlib_ui_screenshot for pixels, "
     "cloudlib_ui_export for a badge-annotated frame when you need to find a widget visually, then "
     "the cloudlib_pick_* trio to let a human click the element they mean. When the client looks "
-    "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing instead."
+    "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing; the "
+    "cloudlib_world_* quartet reads blocks, nearby entities and the local player."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
@@ -636,12 +637,32 @@ def _h_jvm_perf(args):
     return _proxy("GET", "/jvm/perf")
 
 
+def _h_world_block(args):
+    return _proxy(
+        "GET",
+        "/world/block",
+        query={"x": args.get("x"), "y": args.get("y"), "z": args.get("z")},
+    )
+
+
+def _h_world_entities(args):
+    return _proxy("GET", "/world/entities", query={"radius": args.get("radius")})
+
+
+def _h_world_entity(args):
+    return _proxy("GET", "/world/entity", query={"id": args.get("id")})
+
+
+def _h_world_player(args):
+    return _proxy("GET", "/world/player")
+
+
 # ---------------------------------------------------------------------------
 # tool registry
 # ---------------------------------------------------------------------------
 #
-# Grouped by HTTP namespace, so a future `world` subsystem drops in beside the
-# existing groups (see the module docstring).  Each entry is the 4-tuple
+# Grouped by HTTP namespace, so a new subsystem drops in beside the existing
+# groups (see the module docstring).  Each entry is the 4-tuple
 # (name, description, input_schema, handler); TOOLS is the flat list that
 # tools/list serves, TOOL_INDEX the lookup used by tools/call.
 
@@ -657,6 +678,43 @@ _SCHEMA_JVM_THREADS = {
             "threads and the frames dominate the response, so leave it false unless you need them.",
         },
     },
+    "additionalProperties": False,
+}
+
+_SCHEMA_WORLD_BLOCK = {
+    "type": "object",
+    "properties": {
+        "x": {"type": "integer", "description": "Block X coordinate."},
+        "y": {"type": "integer", "description": "Block Y coordinate."},
+        "z": {"type": "integer", "description": "Block Z coordinate."},
+    },
+    "required": ["x", "y", "z"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_WORLD_ENTITIES = {
+    "type": "object",
+    "properties": {
+        "radius": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Search radius in blocks around the player (server default 32, capped at "
+            "256). Omit to use the default.",
+        },
+    },
+    "additionalProperties": False,
+}
+
+_SCHEMA_WORLD_ENTITY = {
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "integer",
+            "description": "Entity id from cloudlib_world_entities (entities[].id). An id that is no "
+            "longer loaded answers NOT_FOUND.",
+        },
+    },
+    "required": ["id"],
     "additionalProperties": False,
 }
 
@@ -877,6 +935,42 @@ TOOL_GROUPS = {
             "see whether the client is actually ticking.",
             _SCHEMA_EMPTY,
             _h_jvm_perf,
+        ),
+    ],
+    "world": [
+        (
+            "cloudlib_world_block",
+            "One block at the given coordinates: x, y, z, block (the block id, e.g. "
+            "'minecraft:oak_log'), properties (its block-state properties) and blockEntity (the "
+            "block-entity data, or null when there is none). Needs a loaded world: without one the "
+            "server answers NOT_RUNNING.",
+            _SCHEMA_WORLD_BLOCK,
+            _h_world_block,
+        ),
+        (
+            "cloudlib_world_entities",
+            "Entities around the player: playerPos, the radius actually used, count and one entry "
+            "per entity with id, uuid, type, name, pos and distance (plus health/maxHealth when the "
+            "entity is a living one) sorted by distance. The ids are what cloudlib_world_entity "
+            "takes. Needs a loaded world: without one the server answers NOT_RUNNING.",
+            _SCHEMA_WORLD_ENTITIES,
+            _h_world_entities,
+        ),
+        (
+            "cloudlib_world_entity",
+            "One entity by id: everything cloudlib_world_entities reports for it plus yaw, pitch, "
+            "onGround, customName, passengers and vehicle. An id that is not currently loaded "
+            "answers NOT_FOUND, so re-fetch the list and use a fresh id.",
+            _SCHEMA_WORLD_ENTITY,
+            _h_world_entity,
+        ),
+        (
+            "cloudlib_world_player",
+            "The local player: id, uuid, type, name, pos, yaw, pitch, onGround, health, maxHealth, "
+            "foodLevel, saturation, xpLevel, gameMode and the mainHand/offHand item stacks. Needs a "
+            "loaded world: without one the server answers NOT_RUNNING.",
+            _SCHEMA_EMPTY,
+            _h_world_player,
         ),
     ],
 }

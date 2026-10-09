@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 14
+EXPECTED_TOOL_COUNT = 18
 
 
 def _rpc_lines():
@@ -183,6 +183,16 @@ class ToolsListSubprocessTest(unittest.TestCase):
         threads = next(tool for tool in tools if tool["name"] == "cloudlib_jvm_threads")
         self.assertEqual(threads["inputSchema"]["properties"]["stacks"]["default"], False)
 
+        self.assertIn("cloudlib_world_block", names)
+        self.assertIn("cloudlib_world_entities", names)
+        self.assertIn("cloudlib_world_entity", names)
+        self.assertIn("cloudlib_world_player", names)
+
+        block = next(tool for tool in tools if tool["name"] == "cloudlib_world_block")
+        self.assertEqual(block["inputSchema"]["required"], ["x", "y", "z"])
+        entity = next(tool for tool in tools if tool["name"] == "cloudlib_world_entity")
+        self.assertEqual(entity["inputSchema"]["required"], ["id"])
+
     def test_survives_ascii_stdio_encoding(self):
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "ascii"
@@ -323,6 +333,79 @@ class JvmToolsTest(RequestCaptureMixin, unittest.TestCase):
         result = server._h_jvm_perf({})
 
         self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/jvm/perf"))
+        self.assertEqual(calls[0][2], {})
+        self.assertFalse(result["isError"])
+
+
+class WorldToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 9, "data": {}}
+
+    def test_block_sends_all_three_coordinates(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_world_block({"x": 1, "y": -60, "z": 42})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/world/block"))
+        self.assertEqual(calls[0][2], {"x": 1, "y": -60, "z": 42})
+        self.assertFalse(result["isError"])
+
+    def test_block_default_url_carries_every_coordinate(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_world_block({"x": 1, "y": -60, "z": 42})
+
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/world/block?x=1&y=-60&z=42"])
+
+    def test_entities_passes_explicit_radius(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_world_entities({"radius": 12.5})
+
+        self.assertEqual(calls[0][1], "/world/entities")
+        self.assertEqual(calls[0][2]["radius"], 12.5)
+
+    def test_entities_omits_radius_when_absent(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_world_entities({})
+
+        self.assertEqual(calls[0][1], "/world/entities")
+        # _request drops None values, so the default request carries no radius param
+        # at all and the server's own default (32, max 256) applies.
+        self.assertIs(calls[0][2]["radius"], None)
+
+    def test_entities_default_url_has_no_radius_param(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_world_entities({})
+
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/world/entities"])
+
+    def test_entities_null_radius_is_also_omitted(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_world_entities({"radius": None})
+
+        self.assertIs(calls[0][2]["radius"], None)
+
+    def test_entity_sends_the_id(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_world_entity({"id": 7})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/world/entity"))
+        self.assertEqual(calls[0][2], {"id": 7})
+
+    def test_player_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_world_player({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/world/player"))
         self.assertEqual(calls[0][2], {})
         self.assertFalse(result["isError"])
 

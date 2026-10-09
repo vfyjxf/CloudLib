@@ -77,6 +77,26 @@ public final class AgentServices {
         }
 
         @Override
+        public AgentResult worldBlock(int x, int y, int z) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult worldEntities(@Nullable Double radius) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult worldEntity(int networkId) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult worldPlayer() {
+            return unavailable();
+        }
+
+        @Override
         public AgentResult uiTree(
             int sceneIndex,
             @Nullable Integer maxDepth,

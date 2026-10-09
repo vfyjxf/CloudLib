@@ -4,8 +4,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The agent debug service behind the v1 HTTP API: scenes, the widget tree, per-element inspection
- * and screenshots, the in-game element picker, the uitest bridge, and JVM diagnostics (threads,
- * memory, frame health).
+ * and screenshots, the in-game element picker, the uitest bridge, JVM diagnostics (threads,
+ * memory, frame health) and world data (blocks, entities, the player).
  *
  * <p><b>Threading.</b> Every method is called on the Minecraft client thread only — the
  * implementation reads {@code Scene}, {@code Widget} and client state directly and holds no locks.
@@ -42,6 +42,38 @@ public interface AgentToolService {
 
     /** Frame-level health of the client: fps, pause state, game state and the current screen. */
     AgentResult jvmPerf();
+
+    /**
+     * The block at one position of the loaded level: its registry id, its block-state properties
+     * and, when present, the block entity's type.
+     *
+     * @return the block, or {@link AgentErrors#notRunning} when no level is loaded
+     */
+    AgentResult worldBlock(int x, int y, int z);
+
+    /**
+     * The loaded entities around the player, nearest first.
+     *
+     * @param radius the search radius in blocks, or {@code null} for the default
+     * @return the roster, or {@link AgentErrors#notRunning} when no level is loaded
+     */
+    AgentResult worldEntities(@Nullable Double radius);
+
+    /**
+     * One loaded entity by its network id, with position, rotation and, for living entities,
+     * health.
+     *
+     * @return the entity, or {@link AgentErrors#notFound} when no loaded entity has that id
+     */
+    AgentResult worldEntity(int networkId);
+
+    /**
+     * The client player: name, position, rotation, health, food, game mode, experience level and
+     * both hands.
+     *
+     * @return the player, or {@link AgentErrors#notRunning} when no level is loaded
+     */
+    AgentResult worldPlayer();
 
     /**
      * The widget tree of one scene, shaped like a {@code TreeSnapshotsImpl} snapshot, optionally

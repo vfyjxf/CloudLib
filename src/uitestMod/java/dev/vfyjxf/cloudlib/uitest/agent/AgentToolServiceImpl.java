@@ -22,6 +22,17 @@ import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.tree.Layout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -38,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -564,6 +576,168 @@ public final class AgentToolServiceImpl implements AgentToolService {
             json.addProperty("max", usage.getMax());
         }
         return json;
+    }
+
+    // endregion
+
+    // region world data
+
+    /** The farthest a {@code /world/entities} query is allowed to reach. */
+    private static final double maxEntityRadius = 256;
+
+    /** The default radius of a {@code /world/entities} query, in blocks. */
+    private static final double defaultEntityRadius = 32;
+
+    @Override
+    public AgentResult worldBlock(int x, int y, int z) {
+        Level level = loadedLevel();
+        if (level == null) {
+            return noLevel();
+        }
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState state = level.getBlockState(pos);
+        JsonObject data = new JsonObject();
+        data.addProperty("x", x);
+        data.addProperty("y", y);
+        data.addProperty("z", z);
+        data.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
+        JsonObject properties = new JsonObject();
+        for (Property<?> property : state.getProperties()) {
+            properties.addProperty(property.getName(), propertyValue(state, property));
+        }
+        data.add("properties", properties);
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        data.addProperty(
+            "blockEntity",
+            blockEntity == null ? null : BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(blockEntity.getType()).toString()
+        );
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult worldEntities(@Nullable Double radius) {
+        if (radius != null && (radius <= 0 || radius > maxEntityRadius)) {
+            return AgentResult
+                    .error(AgentErrors.badRequest, "radius must be in (0, " + (int) maxEntityRadius + "]: " + radius);
+        }
+        Level level = loadedLevel();
+        Player player = client.get() == null ? null : client.get().player;
+        if (level == null || player == null) {
+            return noLevel();
+        }
+        double range = radius == null ? defaultEntityRadius : radius;
+        AABB box = player.getBoundingBox().inflate(range);
+        List<Entity> found = new ArrayList<>(level.getEntities(player, box));
+        found.sort(Comparator.comparingDouble(player::distanceTo));
+        JsonArray entities = new JsonArray();
+        for (Entity entity : found) {
+            entities.add(entityJson(entity, player.distanceTo(entity)));
+        }
+        JsonObject data = new JsonObject();
+        data.add("playerPos", posJson(player.getX(), player.getY(), player.getZ()));
+        data.addProperty("radius", range);
+        data.addProperty("count", entities.size());
+        data.add("entities", entities);
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult worldEntity(int networkId) {
+        Level level = loadedLevel();
+        if (level == null) {
+            return noLevel();
+        }
+        Entity entity = level.getEntity(networkId);
+        if (entity == null) {
+            return AgentResult.error(AgentErrors.notFound, "no loaded entity with id " + networkId);
+        }
+        Player player = client.get() == null ? null : client.get().player;
+        JsonObject data = entityJson(entity, player == null ? -1 : player.distanceTo(entity));
+        data.addProperty("yaw", entity.getYRot());
+        data.addProperty("pitch", entity.getXRot());
+        data.addProperty("onGround", entity.onGround());
+        JsonElement customName = entity.getCustomName() == null
+                ? JsonNull.INSTANCE
+                : new JsonPrimitive(entity.getCustomName().getString());
+        data.add("customName", customName);
+        JsonArray passengers = new JsonArray();
+        for (Entity passenger : entity.getPassengers()) {
+            passengers.add(passenger.getId());
+        }
+        data.add("passengers", passengers);
+        Entity vehicle = entity.getVehicle();
+        data.addProperty("vehicle", vehicle == null ? null : vehicle.getId());
+        return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult worldPlayer() {
+        Minecraft minecraft = client.get();
+        Player player = minecraft == null ? null : minecraft.player;
+        if (player == null || minecraft.level == null) {
+            return noLevel();
+        }
+        JsonObject data = entityJson(player, 0);
+        data.addProperty("name", player.getName().getString());
+        data.addProperty("yaw", player.getYRot());
+        data.addProperty("pitch", player.getXRot());
+        data.addProperty("onGround", player.onGround());
+        data.addProperty("foodLevel", player.getFoodData().getFoodLevel());
+        data.addProperty("saturation", player.getFoodData().getSaturationLevel());
+        data.addProperty("xpLevel", player.experienceLevel);
+        data.addProperty("gameMode", minecraft.gameMode == null ? null : minecraft.gameMode.getPlayerMode().name());
+        data.add("mainHand", itemJson(player.getMainHandItem()));
+        data.add("offHand", itemJson(player.getOffhandItem()));
+        return AgentResult.ok(data);
+    }
+
+    /** One entity as the world endpoints report it; {@code distance} is {@code -1} when unknown. */
+    private static JsonObject entityJson(Entity entity, double distance) {
+        JsonObject json = new JsonObject();
+        json.addProperty("id", entity.getId());
+        json.addProperty("uuid", entity.getUUID().toString());
+        json.addProperty("type", BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
+        json.addProperty("name", entity.getName().getString());
+        json.add("pos", posJson(entity.getX(), entity.getY(), entity.getZ()));
+        json.addProperty("distance", distance);
+        if (entity instanceof LivingEntity living) {
+            json.addProperty("health", living.getHealth());
+            json.addProperty("maxHealth", living.getMaxHealth());
+        }
+        return json;
+    }
+
+    private static JsonObject posJson(double x, double y, double z) {
+        JsonObject json = new JsonObject();
+        json.addProperty("x", x);
+        json.addProperty("y", y);
+        json.addProperty("z", z);
+        return json;
+    }
+
+    /** An item stack as {@code {id, count}}, or JSON null for an empty hand/slot. */
+    private static JsonElement itemJson(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return JsonNull.INSTANCE;
+        }
+        JsonObject json = new JsonObject();
+        json.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        json.addProperty("count", stack.getCount());
+        return json;
+    }
+
+    /** A block-state property's display value, generics dance included. */
+    private static <T extends Comparable<T>> String propertyValue(BlockState state, Property<T> property) {
+        return property.getName(state.getValue(property));
+    }
+
+    private @Nullable Level loadedLevel() {
+        Minecraft minecraft = client.get();
+        return minecraft == null ? null : minecraft.level;
+    }
+
+    private static AgentResult noLevel() {
+        return AgentResult.error(AgentErrors.notRunning, "no level is loaded — enter a world first");
     }
 
     // endregion

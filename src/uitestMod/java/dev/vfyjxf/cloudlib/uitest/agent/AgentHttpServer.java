@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.uitest.agent;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -51,7 +52,8 @@ import java.util.concurrent.TimeoutException;
  */
 public final class AgentHttpServer implements AgentTransport {
 
-    private static final Gson gson = new Gson();
+    /** Serializes explicit nulls, so a documented member like {@code blockEntity} is never dropped. */
+    private static final Gson gson = new GsonBuilder().serializeNulls().create();
 
     /** How long a handler thread waits for the client thread before giving up. */
     private static final long hopTimeoutMs = 10_000L;
@@ -162,6 +164,7 @@ public final class AgentHttpServer implements AgentTransport {
         registerPicker();
         registerUitest();
         registerJvm();
+        registerWorld();
     }
 
     private static void route(String method, String path, Route route) {
@@ -223,6 +226,24 @@ public final class AgentHttpServer implements AgentTransport {
         });
         route("GET", "/jvm/memory", (query, body) -> AgentServices.tools()::jvmMemory);
         route("GET", "/jvm/perf", (query, body) -> AgentServices.tools()::jvmPerf);
+    }
+
+    private static void registerWorld() {
+        route("GET", "/world/block", (query, body) -> {
+            int x = requireInt(query, "x");
+            int y = requireInt(query, "y");
+            int z = requireInt(query, "z");
+            return () -> AgentServices.tools().worldBlock(x, y, z);
+        });
+        route("GET", "/world/entities", (query, body) -> {
+            Double radius = optionalDouble(query, "radius");
+            return () -> AgentServices.tools().worldEntities(radius);
+        });
+        route("GET", "/world/entity", (query, body) -> {
+            int id = requireInt(query, "id");
+            return () -> AgentServices.tools().worldEntity(id);
+        });
+        route("GET", "/world/player", (query, body) -> AgentServices.tools()::worldPlayer);
     }
 
     // endregion
@@ -413,6 +434,18 @@ public final class AgentHttpServer implements AgentTransport {
     private static @Nullable Integer optionalInt(Map<String, String> query, String name) {
         String value = query.get(name);
         return value == null ? null : parseInteger(name, value);
+    }
+
+    private static @Nullable Double optionalDouble(Map<String, String> query, String name) {
+        String value = query.get(name);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            throw new BadRequest("parameter '" + name + "' is not a number: " + value);
+        }
     }
 
     private static boolean optionalBool(Map<String, String> query, String name, boolean fallback) {

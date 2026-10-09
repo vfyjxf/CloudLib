@@ -11,7 +11,7 @@ public final class AgentErrors {
     /** The request was malformed, or a required parameter was missing. */
     public static final String badRequest = "BAD_REQUEST";
 
-    /** No route matches the requested method and path. */
+    /** No route matches the requested method and path, or the named entity is not loaded. */
     public static final String notFound = "NOT_FOUND";
 
     /** The scene reference no longer matches the live-scene snapshot it was read from. */

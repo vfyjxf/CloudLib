@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the fourteen `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the eighteen `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -129,6 +129,10 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_jvm_threads` | `GET /jvm/threads` | `stacks` (default `false`) |
 | `cloudlib_jvm_memory` | `GET /jvm/memory` | — |
 | `cloudlib_jvm_perf` | `GET /jvm/perf` | — |
+| `cloudlib_world_block` | `GET /world/block` | `x` (required), `y` (required), `z` (required) |
+| `cloudlib_world_entities` | `GET /world/entities` | `radius` (number; default 32, max 256) |
+| `cloudlib_world_entity` | `GET /world/entity` | `id` (required) |
+| `cloudlib_world_player` | `GET /world/player` | — |
 
 `cloudlib_jvm_threads` lists the live threads (counts, deadlocked ids, and per-thread
 `id`/`name`/`state`/`daemon`/`priority`/`clientThread`); `stacks=true` adds each thread's full
@@ -137,6 +141,16 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 totals and `jvmUptimeMs`. `cloudlib_jvm_perf` returns frame-level health (`fps`, `paused`,
 `gameState`, `currentScreen`, `gameTime`) — reach for the `cloudlib_jvm_*` trio when the UI looks
 frozen and you need to tell a stalled client thread from GC pressure.
+
+The `cloudlib_world_*` quartet reads the loaded world: `cloudlib_world_block(x, y, z)` returns the
+block id, its state `properties` and the `blockEntity` (or `null`); `cloudlib_world_entities(radius)`
+lists the entities around the player (`playerPos`, the radius used, `count` and per-entity
+`id`/`uuid`/`type`/`name`/`pos`/`distance`, plus `health`/`maxHealth` for living entities) sorted by
+distance — its `entities[].id` is what `cloudlib_world_entity(id)` takes, which adds
+`yaw`/`pitch`/`onGround`/`customName`/`passengers`/`vehicle`; `cloudlib_world_player()` returns the
+local player (`pos`, angles, `onGround`, health, `foodLevel`/`saturation`/`xpLevel`, `gameMode` and
+the `mainHand`/`offHand` stacks). All four need a loaded world and answer `NOT_RUNNING` without one;
+an unknown entity id answers `NOT_FOUND`.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
@@ -272,6 +286,16 @@ curl -sG "$BASE/jvm/memory" | python3 -m json.tool
 curl -sG "$BASE/jvm/perf" | python3 -m json.tool
 ```
 
+**World** — one block, nearby entities and the local player (needs a loaded world)
+
+```bash
+curl -sG "$BASE/world/block" -d x=0 -d y=64 -d z=0 | python3 -m json.tool
+curl -sG "$BASE/world/entities" | python3 -m json.tool                    # default radius 32
+curl -sG "$BASE/world/entities" -d radius=12.5 | python3 -m json.tool     # capped at 256
+curl -sG "$BASE/world/entity" -d id=42 | python3 -m json.tool             # unknown id → NOT_FOUND
+curl -sG "$BASE/world/player" | python3 -m json.tool
+```
+
 **Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):
 
 ```bash
@@ -396,19 +420,18 @@ stdout and all diagnostics to stderr. Set `CLOUDLIB_DEBUG_MCP_DEBUG=1` to watch 
   is cut and annotated, so a very large tree or export manifest may be incomplete; narrow the query
   rather than trusting a truncated result.
 
-## Extending with `world.*` subtools
+## Extending with a new subtool group
 
 `server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy (`core`,
-`ui`, `picker`, `uitest`, `jvm`). A future subsystem (`world` for block/entity/NBT queries) is
-added by appending a group and its handlers there — `tools/list` and `tools/call` pick it up
-automatically, and the HTTP side stays under the same served namespace (`/world/*`). The module
-docstring has the three-step recipe.
+`ui`, `picker`, `uitest`, `jvm`, `world`). A new namespace is added by appending a group and its
+handlers there — `tools/list` and `tools/call` pick it up automatically, and the HTTP side stays
+under the same served namespace. The module docstring has the three-step recipe.
 
 ## Files
 
 - `server.py` — the whole adapter (stdlib only).
 - `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess incl. an
-  ASCII stdio encoding; export/tree/jvm handlers with the HTTP GET stubbed; port discovery with the
-  urllib opener stubbed; HTTP-error envelope parsing). Run
+  ASCII stdio encoding; export/tree/jvm/world handlers with the HTTP GET stubbed; port discovery
+  with the urllib opener stubbed; HTTP-error envelope parsing). Run
   `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
 - `README.md` — this file.
