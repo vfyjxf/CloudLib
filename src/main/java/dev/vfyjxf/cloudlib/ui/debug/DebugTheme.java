@@ -1,7 +1,9 @@
 package dev.vfyjxf.cloudlib.ui.debug;
 
+import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Design tokens for the DevTools overlay.
@@ -26,16 +28,47 @@ import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
  * when the theme declares no such property, and the caller skips the fill rather than
  * painting a guess.
  * <p>
- * What is left here that is DevTools' own is geometry: the layout metrics below stay
- * plain ints and live on a <strong>4px grid</strong> — every spacing and control size
- * is a multiple of 4 (the exception, the box-model band widths, is a diagram measure
- * rather than a padding token). Pixel iconography is the sibling {@link DevIcons}
- * class; the tree's expand arrows are theme sprites read through the two
- * {@code --icon-arrow-*} lenses below.
+ * What is left here that is DevTools' own is geometry and the inspector's own
+ * instrument colours: the layout metrics below stay plain ints and live on a
+ * <strong>4px grid</strong> — every spacing and control size is a multiple of 4 (the
+ * exception, the box-model band widths, is a diagram measure rather than a padding
+ * token) — and the box-model highlight and diagram bands are fixed overlay colours no
+ * themed surface has an equivalent for. Reading a lens is the other shared piece:
+ * {@link #ink} and {@link #inkTex} are the only two ways the views resolve a token.
+ * Pixel iconography is the sibling {@link DevIcons} class; the tree's expand arrows are
+ * theme sprites read through the two {@code --icon-arrow-*} lenses below.
  */
 final class DebugTheme {
 
     private DebugTheme() {}
+
+    /**
+     * Reads a colour token through its lens. Every colour lens carries its own
+     * fallback, so a property the theme does not declare still paints; the null check
+     * only unbinds the nullable result of {@code style().var(lens)} and never throws.
+     *
+     * @param style the style context of the drawing node
+     * @param lens  the token lens to resolve
+     * @return the resolved ARGB, or {@code 0} for the unreachable case of a lens with
+     *         neither a declared property nor a fallback
+     */
+    static int ink(StyleContext style, StyleVar<Integer> lens) {
+        Integer value = style.var(lens);
+        return value == null ? 0 : value;
+    }
+
+    /**
+     * Reads a material token through its lens. A texture lens has no fallback:
+     * {@code null} means the theme declares no such surface, and the draw site paints
+     * its own fallback rather than guessing one.
+     *
+     * @param style the style context of the drawing node
+     * @param lens  the material lens to resolve
+     * @return the resolved texture, or {@code null} when the theme declares none
+     */
+    static @Nullable VisualTexture inkTex(StyleContext style, StyleVar<VisualTexture> lens) {
+        return style.var(lens);
+    }
 
     // region colours (theme-declared)
 

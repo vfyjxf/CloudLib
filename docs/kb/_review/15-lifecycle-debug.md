@@ -405,3 +405,116 @@ from `--accent` (`DebugTheme.wash`) instead of borrowing button
 textures; text flips to the theme's dark ink (`--text-on-accent`,
 `--text-dim-strong`) and cards unify on `--panel-flat`. Anchors:
 DevIcons :41,61; DebugTheme :36. `group:agenttools` 4/4 green.
+
+## Addendum — 2026-10-09 — DevTools structural refactor (behavior-preserving)
+
+History above is left as written. This addendum records the anchor realignment
+after `ui/debug/DevToolsWindow.java` was split into four files with no change to
+what is drawn.
+
+**What moved (source side, all under `src/main/java/dev/vfyjxf/cloudlib/ui/debug/`).**
+
+- `DevToolsWindow.java` 1389 → 395 lines. It is now the window root only: tool
+  construction and wiring, the layout/bounds pass, the popup toggles, and the
+  root-level click handling. Its `inner widgets` region — previously lines
+  ~542-1388 — is gone.
+- `DevToolsToolbar.java` (new, 530 lines): `ToolChip` (the shared chip face),
+  `IconButton`, `TextIconButton`, `Tool`, `ToolBar`, `Wordmark`, `OverflowMenu`.
+- `DevToolsMenus.java` (new, 180 lines): the popup geometry and clamping
+  (`dockMenuWidth/Height`, `valueMenuWidth`, `scaleMenuHeight`, `zoomMenuHeight`,
+  `modeIcon`, `clampMenuX/Y`, `styleMenuItem`, `paintPopup`) plus `DockMenu`,
+  `ScaleMenu`, `ZoomMenu`.
+- `DevToolsChrome.java` (new, 437 lines): `WindowFrame`, `Splitter`,
+  `ResizeCorner`, `DockResizeHandle` and the drag/resize state machine
+  (`draggingWindow`, `grabDX/DY`, `resizingCorner`, `splitting`, `dockResizing`,
+  `beginWindowDrag`, `endDrag`, `onMouseDragged`, `onMouseReleased`).
+
+**Seam design.** The drag controller is `DevToolsChrome.Host` — a package-private
+interface the window root implements (`dockLayout()`, `sceneHost()`,
+`applyBounds()`, `refreshDetails()`, `dragSplitterTo(double)`,
+`onDockChanged()`). `ToolBar` starts a drag through the `WindowDrag`
+functional interface (`beginWindowDrag(double,double)`) that the root passes in,
+so the toolbar never pokes the chrome's fields; the chrome reaches the window
+only through `Host`. Verified by grep: no `DevToolsWindow.this.` appears in the
+toolbar cluster.
+
+**Folds applied while extracting (all byte-neutral to the render).** The
+`treeView` style block copied at the old `:231-239` and `:366-374` is now the
+single `DevToolsWindow.applyTreeStyle()`; `isOverPanel` and `isOverOpenMenu`
+share one popup list (`popups`, `List.of(dockMenu, scaleMenu, zoomMenu,
+overflowMenu)`); the three menu `useStyle` blocks are `DevToolsWindow.showMenu`.
+
+**Ink centralization.** The three divergent copies are gone. `DebugTheme.ink`
+(`DebugTheme.java:55`) is now the only colour-lens reader and keeps the
+**non-throwing** policy (null → `0`); `DebugTheme.inkTex` (`:66`) is the material
+counterpart. `WidgetTreeView` and `WidgetDetailsView` lost their `Checks`-based
+locals (both threw on null, which was unreachable because every colour lens
+carries `.orElse`) and call `DebugTheme.ink` instead. Grep: exactly one
+`int ink(StyleContext` definition remains in the package.
+
+**Inert CSS removed.** `base.css` lost its trailing `/* ---------- devtools
+---------- */` block (`.devtools-window`/`-card`/`-menu`, which never applied —
+the carriers override `renderInternal` without `super`, and `.devtools-card`
+anyway pointed at `--panel` where the code reads `--panel-flat`).
+`DevToolsWindow` lost the dead `addStyleClass("devtools")` and the false comment
+claiming `--devtools-*` tokens resolve on that node; the four
+`addStyleClass("devtools-menu")` and three `addStyleClass("devtools-card")`
+calls went with it. Grep: zero `devtools-window|-card|-menu` and zero
+`--devtools-` anywhere under `src/`.
+
+**Javadoc correction.** `DebugTheme`'s class javadoc claimed "what is left here
+that is DevTools' own is geometry", but `hl*`/`bm*` are fixed overlay palettes,
+not geometry. It now reads "geometry and the inspector's own instrument colours"
+and names `ink`/`inkTex` as the two shared reads.
+
+**Anchors corrected (row "DevTools window/tree/details").** The cited cluster
+moved, so the row was re-pointed at the post-split files:
+`DevToolsWindow.java:31,92` → `:26,57` (class, constructor);
+`DevToolsToolbar.java:239` (ToolBar), `DevToolsChrome.java:38` (chrome/state
+machine) and `DevToolsMenus.java:19` (popups) added;
+`WidgetTreeView.java:33,102,168` → `:30,99,156` (class, `rebuildRows`, `tick`);
+`WidgetDetailsView.java:48,156,280` → `:47,153,269` (class, `rebuild`, `tick`);
+`DebugTheme.java:36` → `:41` (the class moved under the two new helper methods).
+`DevIcons.java:41,61` is unchanged. Every new anchor was opened at the cited line.
+
+**The `:48` off-by-one.** The old `WidgetDetailsView.java:48` already pointed one
+line above the class declaration — the class was at `:49` pre-refactor and is at
+`:47` now (the `Checks` import the ink fold removed shifted it up two more). The
+row carries the correct current line.
+
+**Byte budget.** The row grew by 78 B (three new file citations); four same-file
+anchor groups were merged into the house comma style used elsewhere in the file
+(`Scene.java:794-818,812-816`; `SceneHandle.java:56-58,68-90,114-130`;
+`Widget.java:247,441`; `Widget.java:297-325,333-335,439,1375`), none of which
+drops a line reference, freeing 114 B. Net −36 B: from exactly 8192 (at the cap)
+to **8156 bytes**.
+
+**Gates.** `./gradlew spotlessApply -q` clean; `./gradlew compileJava
+compileTestJava -q` BUILD SUCCESSFUL;
+`./gradlew runClientTests -PclTest=cloudlib.devtoolsSnapshot` → **PASS**, 1/1
+scenarios, 2/2 checks, 2 captures, both `07_devtoolsOpen.png` and
+`10_devtoolsSelected.png` written; `python3 docs/kb/tools/kb_check.py` → PASS,
+18 topic files, 0 failures, 0 warnings.
+
+**Not touched (deferred, as instructed).** `styleMenuItem`'s construction-time
+ink read and `FilterRow`'s cached field colours still resolve before the node is
+attached to the themed tree; `DebugTheme`'s other lenses, `DevIcons`, and every
+colour/padding/pixel value are unchanged. The screenshots were not diffed against
+a pre-refactor copy (that comparison was waived for this run).
+
+## Addendum — 2026-10-09 — one type per file (PMD TypeNameMismatch, 11 types split out)
+
+`./gradlew check` failed on 11 error-level `bestpractices/TypeNameMismatch` hits —
+the three cluster files created by the extraction above each carried several
+top-level types. The ruleset's documented resolution is splitting, not
+suppression, so each type moved into its own file: from `DevToolsChrome.java`
+(`WindowDrag`), `DevToolsMenus.java` (`DockMenu`, `ScaleMenu`, `ZoomMenu`) and
+`DevToolsToolbar.java` (`ToolChip`, `IconButton`, `TextIconButton`, `Tool`,
+`ToolBar`, `Wordmark`, `OverflowMenu`) into `WindowDrag.java`, `DockMenu.java`,
+`ScaleMenu.java`, `ZoomMenu.java`, `ToolChip.java`, `IconButton.java`,
+`TextIconButton.java`, `Tool.java`, `ToolBar.java`, `Wordmark.java`,
+`OverflowMenu.java`; `DevToolsToolbar.java` was deleted (drained). Pure moves, all
+package-private, no logic touched. The cluster row now lists all fourteen files as
+`ui/debug/{…}.java` with `DevToolsWindow.java:26,57` kept explicit; the `Scene`
+timing row's three same-file groups were merged comma-style to fund the wider list.
+`15-lifecycle-debug.md` is 8178 → 8164 bytes after the two edits.

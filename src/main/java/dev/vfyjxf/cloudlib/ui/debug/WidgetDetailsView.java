@@ -9,14 +9,12 @@ import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
-import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
-import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.geometry.FloatSize;
 import dev.vfyjxf.taffy.style.TaffyDimension;
@@ -231,26 +229,17 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     }
 
     /**
-     * A theme ink read. Each {@link DebugTheme} lens carries the inspector palette
-     * as its code fallback, so an unset property still paints and a {@code null}
-     * here means the registry lost a lens.
-     */
-    private static int ink(StyleContext style, StyleVar<Integer> lens) {
-        return Checks.checkNotNull(style.var(lens), lens.name());
-    }
-
-    /**
      * The value ink: strings, numbers and booleans take their own hue, every
      * other value — including a non-default one — reads as secondary text.
      */
     private static int valueColor(StyleContext style, InspectionProperty prop) {
-        if (!prop.isNonDefault()) return ink(style, DebugTheme.textDimVar);
+        if (!prop.isNonDefault()) return DebugTheme.ink(style, DebugTheme.textDimVar);
         String value = prop.value();
-        if (value.startsWith("\"")) return ink(style, DebugTheme.valueStringVar);
-        if (value.equals("true") || value.equals("false")) return ink(style, DebugTheme.valueBoolVar);
-        if (value.equals("null")) return ink(style, DebugTheme.textDimVar);
-        if (number.matcher(value).matches()) return ink(style, DebugTheme.valueNumberVar);
-        return ink(style, DebugTheme.textDimVar);
+        if (value.startsWith("\"")) return DebugTheme.ink(style, DebugTheme.valueStringVar);
+        if (value.equals("true") || value.equals("false")) return DebugTheme.ink(style, DebugTheme.valueBoolVar);
+        if (value.equals("null")) return DebugTheme.ink(style, DebugTheme.textDimVar);
+        if (number.matcher(value).matches()) return DebugTheme.ink(style, DebugTheme.valueNumberVar);
+        return DebugTheme.ink(style, DebugTheme.textDimVar);
     }
 
     /** Clips {@code text} to {@code maxWidth} pixels, marking the cut with a trailing ellipsis. */
@@ -303,7 +292,6 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         private String crumb = "";
 
         SummaryCard() {
-            addStyleClass("devtools-card");
             useStyle(UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.flexShrink(0)));
         }
 
@@ -332,7 +320,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     empty,
                     (w - font.width(empty)) / 2,
                     DebugTheme.textY(h, font.lineHeight),
-                    ink(style(), DebugTheme.textFaintVar),
+                    DebugTheme.ink(style(), DebugTheme.textFaintVar),
                     false
                 );
                 return;
@@ -350,7 +338,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
             String size = targetWidth + " × " + targetHeight;
             int sizeX = right - font.width(size);
-            canvas.drawString(size, sizeX, titleY, ink(style(), DebugTheme.textFaintVar), false);
+            canvas.drawString(size, sizeX, titleY, DebugTheme.ink(style(), DebugTheme.textFaintVar), false);
 
             String keyText = key == null ? "" : " #" + key;
             int available = sizeX - grid - left;
@@ -358,16 +346,22 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             if (!keyText.isEmpty() && font.width(name) + font.width(keyText) > available) {
                 keyText = truncate(font, keyText, available - font.width(name));
             }
-            canvas.drawString(name, left, titleY, ink(style(), DebugTheme.textVar), false);
+            canvas.drawString(name, left, titleY, DebugTheme.ink(style(), DebugTheme.textVar), false);
             if (!keyText.isEmpty()) {
-                canvas.drawString(keyText, left + font.width(name), titleY, ink(style(), DebugTheme.accentVar), false);
+                canvas.drawString(
+                    keyText,
+                    left + font.width(name),
+                    titleY,
+                    DebugTheme.ink(style(), DebugTheme.accentVar),
+                    false
+                );
             }
 
             canvas.drawString(
                 truncate(font, crumb, right - left),
                 left,
                 crumbY,
-                ink(style(), DebugTheme.textFaintVar),
+                DebugTheme.ink(style(), DebugTheme.textFaintVar),
                 false
             );
         }
@@ -407,8 +401,8 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             // the field caches its inks, so both are read once here — before any
             // theme reaches this node, which yields the lenses' code fallback
             field = TextFieldWidget.create().setPlaceholder("Filter properties")
-                    .setTextColor(ink(style(), DebugTheme.textVar))
-                    .setPlaceholderColor(ink(style(), DebugTheme.textFaintVar));
+                    .setTextColor(DebugTheme.ink(style(), DebugTheme.textVar))
+                    .setPlaceholderColor(DebugTheme.ink(style(), DebugTheme.textFaintVar));
             field.setBackgroundTexture(new ColorTexture(0x00000000));
             field.setBorderTexture(new ColorTexture(0x00000000));
             field.useStyle(
@@ -429,14 +423,14 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             } else {
                 canvas.fill(0, 0, width(), height(), filterFill);
             }
-            canvas.strokeRect(0, 0, width(), height(), ink(style(), DebugTheme.panelBorderVar));
+            canvas.strokeRect(0, 0, width(), height(), DebugTheme.ink(style(), DebugTheme.panelBorderVar));
             DevIcons.draw(
                 DevIcons.Icon.search,
                 canvas,
                 6,
                 (height() - DebugTheme.devIconSize) / 2,
                 DebugTheme.devIconSize,
-                ink(style(), DebugTheme.textFaintVar)
+                DebugTheme.ink(style(), DebugTheme.textFaintVar)
             );
         }
     }
@@ -448,7 +442,6 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     private static final class Card extends WidgetGroup<Widget> {
 
         Card() {
-            addStyleClass("devtools-card");
             useStyle(
                 UIStyle.of(
                     UIStyles.flexColumn(),
@@ -494,12 +487,18 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 title,
                 0,
                 DebugTheme.textY(height(), font.lineHeight),
-                ink(style(), DebugTheme.sectionLabelVar),
+                DebugTheme.ink(style(), DebugTheme.sectionLabelVar),
                 false
             );
             int lineX = font.width(title) + 6;
             if (lineX < width()) {
-                canvas.fill(lineX, height() / 2, width() - lineX, 1, ink(style(), DebugTheme.panelBorderVar));
+                canvas.fill(
+                    lineX,
+                    height() / 2,
+                    width() - lineX,
+                    1,
+                    DebugTheme.ink(style(), DebugTheme.panelBorderVar)
+                );
             }
         }
     }
@@ -530,7 +529,13 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             if (hovered) {
-                canvas.fill(0, 0, width(), height(), DebugTheme.wash(ink(style(), DebugTheme.hoverVar), 0x14));
+                canvas.fill(
+                    0,
+                    0,
+                    width(),
+                    height(),
+                    DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.hoverVar), 0x14)
+                );
             }
             var font = Minecraft.getInstance().font;
             int y = DebugTheme.textY(propLineHeight, font.lineHeight);
@@ -539,7 +544,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             if (font.width(name) > propNameWidth) {
                 name = truncate(font, name, propNameWidth);
             }
-            canvas.drawString(name, 0, y, ink(style(), DebugTheme.textDimVar), false);
+            canvas.drawString(name, 0, y, DebugTheme.ink(style(), DebugTheme.textDimVar), false);
 
             int valueX = propNameWidth + valueGap;
             int valueWidth = width() - valueX - valuePadRight;
@@ -595,7 +600,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             // flat bands: one concentric fill per layer, hairline at every boundary,
             // and the outer edge stroked over the lot
             int b = DebugTheme.bmBand;
-            int hairline = ink(style(), DebugTheme.panelBorderVar);
+            int hairline = DebugTheme.ink(style(), DebugTheme.panelBorderVar);
             canvas.fill(0, 0, w, h, DebugTheme.bmMargin);
             canvas.fill(b, b, w - 2 * b, h - 2 * b, DebugTheme.bmBorder);
             canvas.fill(2 * b, 2 * b, w - 4 * b, h - 4 * b, DebugTheme.bmPadding);
@@ -635,7 +640,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 size,
                 Math.max(3 * b + 1, (w - tw) / 2),
                 DebugTheme.textY(h, font.lineHeight),
-                ink(style(), DebugTheme.textVar),
+                DebugTheme.ink(style(), DebugTheme.textVar),
                 false
             );
         }

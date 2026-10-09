@@ -7,13 +7,10 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
-import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
-import dev.vfyjxf.cloudlib.api.ui.style.StyleVar;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
-import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
@@ -155,15 +152,6 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         return count;
     }
 
-    /**
-     * A theme ink read for the tree chrome. Each {@link DebugTheme} lens carries
-     * the inspector palette as its code fallback, so an unset property still
-     * paints and a {@code null} here means the registry lost a lens.
-     */
-    private static int ink(StyleContext style, StyleVar<Integer> lens) {
-        return Checks.checkNotNull(style.var(lens), lens.name());
-    }
-
     @Override
     public void tick() {
         super.tick();
@@ -230,16 +218,16 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int h = height();
             if (isSelected) {
-                canvas.fill(0, 0, width(), h, DebugTheme.wash(ink(style(), DebugTheme.accentVar), 0x26));
-                canvas.fill(0, 0, 2, h, ink(style(), DebugTheme.accentVar));
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.accentVar), 0x26));
+                canvas.fill(0, 0, 2, h, DebugTheme.ink(style(), DebugTheme.accentVar));
             } else if (hovered) {
-                canvas.fill(0, 0, width(), h, DebugTheme.wash(ink(style(), DebugTheme.accentVar), 0x14));
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.accentVar), 0x14));
             }
 
             // indent guides, each aligned with the arrow centre of the ancestor row it belongs to
             for (int d = 1; d <= depth; d++) {
                 int guideX = d * DebugTheme.rowIndent - DebugTheme.rowIndent / 2;
-                canvas.fill(guideX, 0, 1, h, ink(style(), DebugTheme.panelBorderVar));
+                canvas.fill(guideX, 0, 1, h, DebugTheme.ink(style(), DebugTheme.panelBorderVar));
             }
 
             var font = Minecraft.getInstance().font;
@@ -249,8 +237,8 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
                 int arrowX = arrowLeft();
                 int arrowY = (h - arrowSize) / 2;
                 int arrowColor = hovered || isSelected
-                        ? ink(style(), DebugTheme.accentVar)
-                        : ink(style(), DebugTheme.textDimVar);
+                        ? DebugTheme.ink(style(), DebugTheme.accentVar)
+                        : DebugTheme.ink(style(), DebugTheme.textDimVar);
                 VisualTexture arrow = style().var(isExpanded ? DebugTheme.arrowDownVar : DebugTheme.arrowRightVar);
                 if (arrow != null && !arrow.isEmpty()) {
                     canvas.color(arrowColor);
@@ -262,14 +250,16 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
                 }
             }
 
-            int nameColor = node.visible() ? ink(style(), DebugTheme.textVar) : ink(style(), DebugTheme.textFaintVar);
+            int nameColor = node.visible()
+                    ? DebugTheme.ink(style(), DebugTheme.textVar)
+                    : DebugTheme.ink(style(), DebugTheme.textFaintVar);
             String name = node.inspectionTypeName();
             canvas.drawString(name, x, textY, nameColor, false);
             x += font.width(name);
 
             Object key = node.key();
             if (key != null) {
-                canvas.drawString("#" + key, x + 4, textY, ink(style(), DebugTheme.accentVar), false);
+                canvas.drawString("#" + key, x + 4, textY, DebugTheme.ink(style(), DebugTheme.accentVar), false);
             }
 
             String size = node.width() + "×" + node.height();
@@ -277,7 +267,7 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
                 size,
                 width() - 6 - font.width(size),
                 textY,
-                ink(style(), DebugTheme.textFaintVar),
+                DebugTheme.ink(style(), DebugTheme.textFaintVar),
                 false
             );
         }

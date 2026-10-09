@@ -273,9 +273,3 @@ kv-row {
 }
 kv-row::part(label) { color: var(--text-dim); }
 kv-row::part(value) { color: var(--text); }
-
-/* ---------- devtools ---------- */
-
-.devtools-window { background: var(--window); }
-.devtools-card   { background: var(--panel); }
-.devtools-menu   { background: var(--panel-flat); }
