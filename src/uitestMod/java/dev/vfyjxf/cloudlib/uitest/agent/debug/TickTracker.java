@@ -35,10 +35,20 @@ import java.util.Objects;
  * rejected while the caller is still looking at the response rather than silently tracking
  * nothing.
  *
+ * <p><b>Field-only trackers.</b> Reaching a value through a getter runs that getter, which may be
+ * a lazy initialiser, an allocation or a computation — real side effects the caller did not ask
+ * for, once per tick. A tracker registered with {@code fieldOnly} therefore refuses the getter
+ * fallback: the path resolves only through declared fields, and a step with no such field fails
+ * like any other unresolvable path — rejected at registration, skipped on a tick.
+ *
  * <p><b>Value bookkeeping.</b> The comparison is {@link Objects#equals} against the previously
  * sampled object, which is held between ticks so the event can carry the value it changed from. A
  * value rewritten in place — the same object with its fields mutated — compares equal to itself and
- * fires nothing, so track the value (a position, a health) rather than a mutable holder of it.
+ * fires nothing, so track the value (a position, a health) rather than a mutable holder of it. Each
+ * change event is stamped by the event log with the wall-clock time it was recorded; a tracker
+ * keeps the stamp of its own previous change event, so every change after the first carries
+ * {@code deltaMs}, the milliseconds since that previous change. The first change of a tracker has
+ * no predecessor to measure against and carries no {@code deltaMs}.
  */
 public final class TickTracker {
 
@@ -56,15 +66,17 @@ public final class TickTracker {
      * Registers a tracker, evaluating it once so that an unknown root or an unresolvable path is
      * rejected here.
      *
+     * @param fieldOnly {@code true} to resolve the path through declared fields only, so no getter
+     *     the path names is ever invoked
      * @return the tracker's descriptor, or {@link AgentErrors#badRequest}
      */
-    public AgentResult add(String name, String root, String path) {
+    public AgentResult add(String name, String root, String path, boolean fieldOnly) {
         if (name.isBlank()) {
             return AgentResult.error(AgentErrors.badRequest, "field 'name' is blank");
         }
         Object sampled;
         try {
-            sampled = evaluate(root, path);
+            sampled = evaluate(root, path, fieldOnly);
         } catch (ReflectiveOperationException | RuntimeException e) {
             return AgentResult
                     .error(AgentErrors.badRequest, "the tracker root or path does not resolve: " + describe(e));
@@ -73,7 +85,7 @@ public final class TickTracker {
             if (trackers.containsKey(name)) {
                 return AgentResult.error(AgentErrors.badRequest, "a tracker named '" + name + "' already exists");
             }
-            Tracker tracker = new Tracker(name, root, path);
+            Tracker tracker = new Tracker(name, root, path, fieldOnly);
             tracker.previous = sampled;
             trackers.put(name, tracker);
             return AgentResult.ok(descriptor(tracker));
@@ -125,7 +137,7 @@ public final class TickTracker {
         for (Tracker tracker : snapshot) {
             Object sampled;
             try {
-                sampled = evaluate(tracker.root, tracker.path);
+                sampled = evaluate(tracker.root, tracker.path, tracker.fieldOnly);
             } catch (ReflectiveOperationException | RuntimeException e) {
                 continue;
             }
@@ -136,7 +148,12 @@ public final class TickTracker {
             payload.addProperty("name", tracker.name);
             payload.add("from", ValueRenderer.renderObject(tracker.previous));
             payload.add("to", ValueRenderer.renderObject(sampled));
+            long atMs = System.currentTimeMillis();
+            if (tracker.lastEventAtMs >= 0L) {
+                payload.addProperty("deltaMs", atMs - tracker.lastEventAtMs);
+            }
             events.record(DebugEventLog.kindTrack, payload);
+            tracker.lastEventAtMs = atMs;
             tracker.previous = sampled;
         }
     }
@@ -146,11 +163,13 @@ public final class TickTracker {
         json.addProperty("name", tracker.name);
         json.addProperty("root", tracker.root);
         json.addProperty("path", tracker.path);
+        json.addProperty("fieldOnly", tracker.fieldOnly);
         json.add("last", ValueRenderer.renderObject(tracker.previous));
         return json;
     }
 
-    private static @Nullable Object evaluate(String root, String path) throws ReflectiveOperationException {
+    private static @Nullable Object evaluate(String root, String path, boolean fieldOnly)
+            throws ReflectiveOperationException {
         Object value = resolve(root);
         if (path.isBlank()) {
             return value;
@@ -162,7 +181,7 @@ public final class TickTracker {
             if (value == null) {
                 return null;
             }
-            value = step(value, step);
+            value = step(value, step, fieldOnly);
         }
         return value;
     }
@@ -197,10 +216,12 @@ public final class TickTracker {
     }
 
     /**
-     * One path step: the field if any type up the hierarchy declares it, else a no-argument getter.
-     * Fields win over getters because a getter may compute a value where the field is the state.
+     * One path step: the field if any type up the hierarchy declares it, else — unless the tracker
+     * asked for fields only — a no-argument getter. Fields win over getters because a getter may
+     * compute a value where the field is the state.
      */
-    private static @Nullable Object step(Object target, String name) throws ReflectiveOperationException {
+    private static @Nullable Object step(Object target, String name, boolean fieldOnly)
+            throws ReflectiveOperationException {
         Class<?> type = target.getClass();
         for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
             Field field = declaredField(owner, name);
@@ -208,6 +229,9 @@ public final class TickTracker {
                 field.setAccessible(true);
                 return field.get(target);
             }
+        }
+        if (fieldOnly) {
+            throw new NoSuchFieldException(name + " on " + type.getName());
         }
         for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
             for (String candidate : List.of(getter("get", name), getter("is", name), name)) {
@@ -246,18 +270,23 @@ public final class TickTracker {
         return failure.getClass().getSimpleName() + (message == null ? "" : ": " + message);
     }
 
-    /** One registered tracker: what it watches and the value it last saw. */
+    /** One registered tracker: what it watches, how it resolves it, and the value it last saw. */
     private static final class Tracker {
 
         private final String name;
         private final String root;
         private final String path;
+        private final boolean fieldOnly;
         private @Nullable Object previous;
 
-        private Tracker(String name, String root, String path) {
+        /** When this tracker's last change event was recorded, or {@code -1} for none yet. */
+        private long lastEventAtMs = -1L;
+
+        private Tracker(String name, String root, String path, boolean fieldOnly) {
             this.name = name;
             this.root = root;
             this.path = path;
+            this.fieldOnly = fieldOnly;
         }
     }
 }

@@ -52,3 +52,21 @@ anchor grepped against the implementation under `src/uitestMod/java/…/agent/` 
 
 **trustworthy** — anchors verified post-rename, wire shapes read off the writers, 6986/8192 bytes,
 0 CJK; `kb_check.py` verdict recorded in the 08 addendum covering the same change.
+
+## Addendum 2026-10-10 — fieldOnly trackers and deltaMs
+
+- **What changed.** `/debug/track` gained `fieldOnly` (default false): the path walk stops at
+  declared fields and refuses the getter fallback, so a tracked read can never run debuggee code;
+  registration of a getter-only path under `fieldOnly` is the same ok:false BAD_REQUEST as any
+  unresolvable path. A tracker's change events after its first now carry `deltaMs`, the wall-clock
+  milliseconds since that tracker's previous change — wall clock, not game ticks, because a
+  no-world run freezes the game-time stamp and a tick delta would read zero forever.
+- **Anchors re-verified.** `TickTracker.java` shifted under the edit: add 73, remove 96, onTick
+  132, resolve 189, step 223, the `deltaMs` write at 152, the `fieldOnly` descriptor member at 166.
+  The topic's track row, the in-place-mutation bullet and the screen-root bullet were re-anchored.
+- **Coverage.** `cloudlib.agentDebug` grew from 18 to 22 checks: the `fieldOnly:true` registration
+  on a field path, the getter-only path refused under `fieldOnly` and accepted without it, the
+  first change carrying no `deltaMs`, the second carrying a positive one. Group `agenttools` 8/8
+  scenarios, 107/107 checks; the MCP mock suite 54 tests.
+- **Budget.** 7434/8192 bytes; `kb_check.py` PASS 10 files, 0 failures, 0 warnings (topic 10, the
+  playbook, landed in the same change).

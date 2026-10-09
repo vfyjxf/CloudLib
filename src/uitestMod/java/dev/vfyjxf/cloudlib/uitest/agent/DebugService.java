@@ -116,10 +116,13 @@ public interface DebugService {
      * @param root {@code player}, {@code level}, {@code screen}, or {@code entity:<networkId>}
      * @param path dot-separated chain of fields and no-argument getters, {@code ""} for the root
      *     value itself
-     * @return {@code {name, root, path}}, or {@link AgentErrors#badRequest} when the root or path
-     *     does not resolve
+     * @param fieldOnly {@code true} to resolve the path through declared fields only and never
+     *     invoke a getter, which keeps a tracker free of the side effects a lazy or computing getter
+     *     would have once per tick
+     * @return {@code {name, root, path, fieldOnly}}, or {@link AgentErrors#badRequest} when the root
+     *     or path does not resolve
      */
-    AgentResult addTrack(String name, String root, String path);
+    AgentResult addTrack(String name, String root, String path, boolean fieldOnly);
 
     /**
      * Removes one tracker.

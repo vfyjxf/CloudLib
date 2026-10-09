@@ -145,7 +145,7 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_debug_events` | `GET /debug/events` | `after` (cursor seq), `limit` (default 200, max 500) |
 | `cloudlib_debug_frames` | `GET /debug/frames` | `event` (required; seq) |
 | `cloudlib_debug_resume` | `POST /debug/resume` | — |
-| `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path` |
+| `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path`, `fieldOnly` |
 | `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required) |
 | `cloudlib_debug_tracks` | `GET /debug/tracks` | — |
 
@@ -182,8 +182,10 @@ the hitting thread suspended (so a hold on the client thread stalls the game) un
 is a cursor poll: pass the previous `latestSeq` as `after` (the log is a bounded ring buffer), with
 `limit` defaulting to 200 and capped at 500. The reflection half — `cloudlib_debug_track_add` /
 `_remove` / `cloudlib_debug_tracks` — polls a value path once per client tick and appends a `track`
-event on change; it needs **no** session and survives a detach. `cloudlib_debug_detach` disconnects
-and forgets the probes and event log.
+event on change; `fieldOnly=true` walks declared fields only and refuses getters, so sampling has
+zero behavioural side effects, and every change after the first carries `deltaMs` (milliseconds
+since that tracker's previous change). It needs **no** session and survives a detach.
+`cloudlib_debug_detach` disconnects and forgets the probes and event log.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable

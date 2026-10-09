@@ -318,7 +318,8 @@ public final class AgentHttpServer implements AgentTransport {
             String root = requireStringField(request, "root");
             String path = optionalStringField(request, "path");
             String resolved = path == null ? "" : path;
-            return () -> AgentServices.debug().addTrack(name, root, resolved);
+            boolean fieldOnly = optionalBoolField(request, "fieldOnly", false);
+            return () -> AgentServices.debug().addTrack(name, root, resolved, fieldOnly);
         });
         routeDirect("POST", "/debug/track/remove", (query, body) -> {
             String name = requireStringField(requireJsonObject(body), "name");

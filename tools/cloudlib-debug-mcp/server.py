@@ -740,7 +740,12 @@ def _h_debug_track_add(args):
     return _proxy(
         "POST",
         "/debug/track",
-        body=_body(name=args.get("name"), root=args.get("root"), path=args.get("path")),
+        body=_body(
+            name=args.get("name"),
+            root=args.get("root"),
+            path=args.get("path"),
+            fieldOnly=args.get("fieldOnly"),
+        ),
     )
 
 
@@ -1036,6 +1041,13 @@ _SCHEMA_DEBUG_TRACK_ADD = {
             "description": "Dot-separated chain of fields and no-argument getters over the root, e.g. "
             "'position.x' or 'menu.title'. Omit or leave empty to track the root value itself.",
         },
+        "fieldOnly": {
+            "type": "boolean",
+            "description": "Resolve the path through declared fields only and never invoke a getter "
+            "(default false). Use it so sampling can never run a getter's side effect — a lazy "
+            "initialiser, an allocation, a computation. A path step with no field answers "
+            "BAD_REQUEST here.",
+        },
     },
     "required": ["name", "root"],
     "additionalProperties": False,
@@ -1328,8 +1340,10 @@ TOOL_GROUPS = {
             "is walked over it, and any change to the ending value is appended to the event log as a "
             "track event (read them with cloudlib_debug_events). The root is evaluated once here, so "
             "an unknown root or an unresolvable path is rejected with BAD_REQUEST before the tracker "
-            "exists. Returns {name, root, path}. Trackers are plain reflection and do NOT need an "
-            "attached session.",
+            "exists. Pass fieldOnly=true to walk declared fields only and refuse getters, so "
+            "sampling has zero behavioural side effects. Returns {name, root, path, fieldOnly}; "
+            "each change after the first carries deltaMs, the milliseconds since the tracker's "
+            "previous change. Trackers are plain reflection and do NOT need an attached session.",
             _SCHEMA_DEBUG_TRACK_ADD,
             _h_debug_track_add,
         ),

@@ -17,6 +17,7 @@ Find the row whose trigger matches what you are about to do; the second column n
 | Integration: mod identity and entry points, gradle wiring in both repos, isolation gates, mavenLocal publish/consume, the in-game command, CI templates, the consumer-side helper pattern | [07-integration.md](07-integration.md) |
 | Agent debug tools: the loopback HTTP debug API (health/scenes/tree/inspect/screenshot), the in-game element picker, the uitest bridge, the MCP adapter, and where its artifacts land | [08-agent-debug-tools.md](08-agent-debug-tools.md) |
 | Agent JVM debugger: the `/debug/*` routes (attach/breakpoints/watchpoints/events/frames/resume), per-tick value trackers, and the JDWP launch wiring | [09-agent-jvm-debugger.md](09-agent-jvm-debugger.md) |
+| Agent debug playbook: which observation layer answers a debugging question cheapest, the escalation order, and how a main agent briefs a debugging subagent | [10-agent-debug-playbook.md](10-agent-debug-playbook.md) |
 
 ## Rules the set lives by
 

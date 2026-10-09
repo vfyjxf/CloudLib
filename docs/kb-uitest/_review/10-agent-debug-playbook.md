@@ -1,0 +1,36 @@
+# Review — 10-agent-debug-playbook.md
+
+Audit pass: 2026-10-10 (validator: main agent, branch `agent-tools`). The playbook owns workflows,
+not API: its route and mechanism claims were checked against topics 08/09 and the sources they
+anchor; it carries no `File.java:line` anchors of its own by design (a fact has exactly one home —
+the layer topics hold them).
+
+## Counts
+
+| Measure | Value |
+| --- | --- |
+| `File.java:line` references | 0 (delegated to 08/09) |
+| `scenario:<name>` tokens | 1 (`cloudlib.agentDebug`) |
+| sections (When-to-read + 7 parts) | 8, correct order |
+| API table columns | 4 (decision table, not the 3-column signature table — deliberate) |
+| bytes at review | 5646 (limit 8192) |
+| CJK characters | 0 |
+
+## Deliberate shape
+
+- **Decision table instead of signature table.** The topic's job is choosing a layer, so the
+  quick-reference table's columns are question / tool / cost / payoff. Every route it names is
+  documented with anchors in 08 or 09; restating their contracts here would violate the one-home
+  rule and the duplication budget.
+- **Orchestration rules live in Contracts & pitfalls.** The main-agent briefing checklist and the
+  subagent read-first rule are operational contracts, pinned there so the fixed section order keeps
+  them findable. The workspace `.kimi-code/AGENTS.md` points future sessions at this file.
+- **The cost claims were verified against the implementation**, not assumed: suspension policy in
+  `DebugProbes` (`SUSPEND_EVENT_THREAD` hits, `SUSPEND_NONE` prepares), the per-hit snapshot in
+  `DebugSession.capture`, the ring capacity in `DebugEventLog`, the equals-against-held-previous
+  semantics and the field-beats-getter walk in `TickTracker`.
+
+## Verdict
+
+**trustworthy** — all routes named resolve in 08/09's tables, the one scenario token resolves,
+0 CJK, 5646/8192 bytes, `kb_check.py` PASS 10 files / 0 failures / 0 warnings at writing.

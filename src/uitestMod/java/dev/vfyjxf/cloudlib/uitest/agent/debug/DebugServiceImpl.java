@@ -194,8 +194,8 @@ public final class DebugServiceImpl implements DebugService {
     }
 
     @Override
-    public AgentResult addTrack(String name, String root, String path) {
-        return tracker.add(name, root, path);
+    public AgentResult addTrack(String name, String root, String path, boolean fieldOnly) {
+        return tracker.add(name, root, path, fieldOnly);
     }
 
     @Override

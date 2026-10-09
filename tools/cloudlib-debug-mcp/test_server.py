@@ -579,6 +579,25 @@ class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
         # No path means the root value itself; the server resolves "" for an absent path.
         self.assertEqual(calls[0][3], {"name": "px", "root": "screen"})
 
+    def test_track_add_omits_absent_field_only(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_add({"name": "px", "root": "screen", "path": "marker"})
+
+        # fieldOnly defaults to false server-side, so an unset argument is not sent at all.
+        self.assertEqual(calls[0][3], {"name": "px", "root": "screen", "path": "marker"})
+        self.assertNotIn("fieldOnly", calls[0][3])
+
+    def test_track_add_passes_field_only(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_add({"name": "px", "root": "screen", "path": "marker", "fieldOnly": True})
+
+        self.assertEqual(
+            calls[0][3],
+            {"name": "px", "root": "screen", "path": "marker", "fieldOnly": True},
+        )
+
     def test_track_remove_sends_the_name(self):
         calls = self.capture(self.ENVELOPE)
 

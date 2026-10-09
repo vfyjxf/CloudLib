@@ -266,7 +266,7 @@ public final class AgentServices {
         }
 
         @Override
-        public AgentResult addTrack(String name, String root, String path) {
+        public AgentResult addTrack(String name, String root, String path, boolean fieldOnly) {
             return unavailable();
         }
 

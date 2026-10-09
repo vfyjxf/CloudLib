@@ -27,8 +27,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link #breakpointTarget(int)}, the method is called, and the captured hit is read back — its
  * event from {@code /debug/events} and its stack-and-locals snapshot from {@code /debug/frames} —
  * before the session is detached. The second half exercises the tick trackers, which need no
- * debugger at all: a tracker on the client's current screen is registered while no session is
- * attached, the value under it is moved, and the resulting {@code kind:"track"} event is read back.
+ * debugger at all: trackers on the client's current screen are registered while no session is
+ * attached, the value under them is moved twice, and the resulting {@code kind:"track"} events are
+ * read back — the first without and the second with a measurable {@code deltaMs}.
  *
  * <p><b>Why the breakpoint target is a method of this class.</b> The registry instantiates every
  * scenario before the run starts, so this class is loaded by the time the first step executes and
@@ -53,12 +54,22 @@ import java.util.concurrent.atomic.AtomicInteger;
  * best on an empty log with no session at all: {@code GET /debug/status} must report
  * {@code attached:false} while {@code POST /debug/track} still registers. The tracked value is the
  * {@code marker} field of a screen the scenario itself opened, sampled through the {@code screen}
- * root, so the one change the tracker can report is the number this scenario wrote into it. That is
- * the tracker's documented advice taken literally — follow the value, not a mutable holder of it —
+ * root, so the only changes the tracker can report are the numbers this scenario wrote into it. That
+ * is the tracker's documented advice taken literally — follow the value, not a mutable holder of it —
  * and it keeps the staged change independent of what the client does to its own screens: closing a
  * screen would not do, because a world-less client substitutes a fresh title screen rather than
  * {@code null}, and the scenario would then be asserting on Minecraft's screen policy rather than on
  * the tracker.
+ *
+ * <p><b>What the track half pins.</b> {@link TrackScreen#doubled()} is a value the screen computes
+ * and stores nowhere, so {@code screen}/{@code doubled} is a path only the getter fallback can
+ * resolve: registering it with {@code fieldOnly:true} must be refused with {@code BAD_REQUEST},
+ * and registering the very same path without {@code fieldOnly} must succeed — one pair of requests
+ * proves both the refusal and that the fallback is still there. The registered trackers watch
+ * {@code marker} (a field, so {@code fieldOnly:true} resolves it as usual) while the scenario moves
+ * it twice on separate steps, which is what makes the second change event measurable: every change
+ * after a tracker's first carries {@code deltaMs}, and there is no predecessor to measure the first
+ * one against.
  */
 @ClientScenario(
     name = "cloudlib.agentDebug",
@@ -80,11 +91,23 @@ public final class AgentDebugScenario {
     /** The tracker's path: the field {@link TrackScreen} carries for the scenario to move. */
     private static final String trackPath = "marker";
 
-    /** What {@link TrackScreen#marker} holds when the tracker is registered. */
+    /**
+     * The name of the second tracker, registered over {@link #getterOnlyPath} without
+     * {@code fieldOnly} — the control for the field-only refusal.
+     */
+    private static final String getterTrackName = "cloudlib.agentDebug.doubled";
+
+    /** The path no type up {@link TrackScreen}'s hierarchy declares as a field. */
+    private static final String getterOnlyPath = "doubled";
+
+    /** What {@link TrackScreen#marker} holds when the trackers are registered. */
     private static final int trackBefore = 0;
 
-    /** What the scenario writes into {@link TrackScreen#marker} to stage the tracked change. */
+    /** What the scenario writes into {@link TrackScreen#marker} to stage the first change. */
     private static final int trackAfter = 7;
+
+    /** The second value written into {@link TrackScreen#marker}; its change event carries deltaMs. */
+    private static final int trackThird = 21;
 
     /** The method the breakpoint is armed on. */
     private static final String targetMethod = "breakpointTarget";
@@ -183,8 +206,8 @@ public final class AgentDebugScenario {
                 )
 
                 .openScreen(() -> tracked).awaitScreen(TrackScreen.class)
-                .action("register the screen tracker on a background thread", context -> probe.startTrack())
-                .waitUntil("the tracker is registered", probe::trackReady)
+                .action("register the screen trackers on a background thread", context -> probe.startTrack())
+                .waitUntil("the trackers are registered", probe::trackReady)
 
                 .check(
                     "GET /debug/status reports no attached session before the tracker is registered",
@@ -192,23 +215,46 @@ public final class AgentDebugScenario {
                     () -> describe(probe.statusBeforeTrack)
                 )
                 .check(
-                    "POST /debug/track registers the screen tracker without a session",
+                    "POST /debug/track registers the fieldOnly screen tracker without a session",
                     () -> trackShape(probe.track),
                     () -> describe(probe.track)
                 )
+                .check(
+                    "POST /debug/track with fieldOnly:true refuses a getter-only path",
+                    () -> envelopeError(probe.fieldOnlyRefusal, 200, "BAD_REQUEST"),
+                    () -> describe(probe.fieldOnlyRefusal)
+                )
+                .check(
+                    "POST /debug/track without fieldOnly resolves that same path through the getter",
+                    () -> getterTrackShape(probe.getterFallback),
+                    () -> describe(probe.getterFallback)
+                )
 
-                .action("move the tracked value", context -> tracked.mark(trackAfter))
-                .waitUntil("the tick tracker saw the value change", probe::trackFinished)
+                .action("move the tracked field", context -> tracked.mark(trackAfter))
+                .waitUntil("the tick tracker saw the first value change", probe::firstChangeSeen)
 
                 .check(
-                    "the tick tracker reported the value change",
+                    "the tick tracker reported the first value change",
                     () -> trackEventShape(probe),
                     () -> describe(probe.lastEvents)
                 )
                 .check(
-                    "POST /debug/track/remove answers removed:true",
-                    () -> boolMember(data(probe.remove), "removed") == Boolean.TRUE
-                            && trackName.equals(text(data(probe.remove), "name")),
+                    "the first change of a tracker carries no deltaMs",
+                    () -> intMember(probe.firstTrackEvent, "deltaMs") == null,
+                    () -> describe(probe.lastEvents)
+                )
+
+                .action("move the tracked field a second time", context -> tracked.mark(trackThird))
+                .waitUntil("the tick tracker saw the second value change", probe::trackFinished)
+
+                .check(
+                    "the second change carries a positive deltaMs since the first",
+                    () -> trackDeltaShape(probe),
+                    () -> describe(probe.lastEvents)
+                )
+                .check(
+                    "POST /debug/track/remove answers removed:true for every tracker",
+                    () -> removalsShape(probe),
                     () -> describe(probe.remove)
                 )
                 .check(
@@ -272,31 +318,78 @@ public final class AgentDebugScenario {
         return value != null && value == expected;
     }
 
-    /** Whether the reply is {@code /debug/track}'s payload: the descriptor the tracker registered. */
+    /**
+     * Whether the reply is the registered {@code fieldOnly} {@code screen}/{@code marker} tracker's
+     * descriptor. The descriptor has to echo the flag, or a registration that silently ignored the
+     * argument would look exactly like one that honoured it.
+     */
     private static boolean trackShape(@Nullable Reply reply) {
+        return descriptorShape(reply, trackName, trackPath, true);
+    }
+
+    /**
+     * Whether the reply is the control tracker's descriptor: the same {@code screen} root over the
+     * getter-only path, registered without {@code fieldOnly}.
+     */
+    private static boolean getterTrackShape(@Nullable Reply reply) {
+        return descriptorShape(reply, getterTrackName, getterOnlyPath, false);
+    }
+
+    /** Whether the reply is an {@code ok} tracker descriptor naming this root, path and flag. */
+    private static boolean descriptorShape(@Nullable Reply reply, String name, String path, boolean fieldOnly) {
         if (!envelopeOk(reply)) {
             return false;
         }
         JsonObject data = data(reply);
-        return trackName.equals(text(data, "name"))
+        Boolean flag = boolMember(data, "fieldOnly");
+        return name.equals(text(data, "name"))
                 && "screen".equals(text(data, "root"))
-                && trackPath.equals(text(data, "path"));
+                && path.equals(text(data, "path"))
+                && flag != null
+                && flag == fieldOnly;
     }
 
     /**
-     * Whether the tracker reported the one change the scenario staged — {@link TrackScreen#marker}
+     * Whether the tracker reported the first change the scenario staged — {@link TrackScreen#marker}
      * moving from {@link #trackBefore} to {@link #trackAfter} — with both ends of the change on the
      * event, which is the tracker's whole contract: one sample per tick, and an event only when the
      * sampled value is no longer the one before it.
      */
     private static boolean trackEventShape(DebugProbe probe) {
-        JsonObject event = probe.trackEvent;
+        JsonObject event = probe.firstTrackEvent;
         if (event == null || !trackName.equals(text(event, "name"))) {
             return false;
         }
         Integer from = intMember(event, "from");
         Integer to = intMember(event, "to");
         return from != null && from == trackBefore && to != null && to == trackAfter;
+    }
+
+    /**
+     * Whether the second change event — {@link TrackScreen#marker} moving from {@link #trackAfter}
+     * to {@link #trackThird} — carries a {@code deltaMs} greater than zero, measured from the
+     * tracker's own first change event.
+     */
+    private static boolean trackDeltaShape(DebugProbe probe) {
+        JsonObject event = probe.secondTrackEvent;
+        if (event == null || !trackName.equals(text(event, "name"))) {
+            return false;
+        }
+        Integer from = intMember(event, "from");
+        Integer to = intMember(event, "to");
+        Integer delta = intMember(event, "deltaMs");
+        return from != null && from == trackAfter && to != null && to == trackThird && delta != null && delta > 0;
+    }
+
+    /** Whether both trackers the scenario registered were removed, and acked by name. */
+    private static boolean removalsShape(DebugProbe probe) {
+        return removedShape(probe.remove, trackName) && removedShape(probe.getterRemove, getterTrackName);
+    }
+
+    /** Whether a {@code /debug/track/remove} reply is {@code {name, removed:true}} for that name. */
+    private static boolean removedShape(@Nullable Reply reply, String name) {
+        JsonObject data = data(reply);
+        return boolMember(data, "removed") == Boolean.TRUE && name.equals(text(data, "name"));
     }
 
     /** The innermost frame of a {@code /debug/frames} payload, or {@code null}. */
@@ -442,6 +535,14 @@ public final class AgentDebugScenario {
         void mark(int value) {
             marker = value;
         }
+
+        /**
+         * A value the screen computes and stores nowhere, so the only way to reach it by reflection
+         * is the getter fallback — the path a {@code fieldOnly} tracker must refuse.
+         */
+        public int doubled() {
+            return marker * 2;
+        }
     }
 
     /**
@@ -456,6 +557,7 @@ public final class AgentDebugScenario {
         private volatile boolean sessionReady;
         private volatile boolean sessionFinished;
         private volatile boolean trackReady;
+        private volatile boolean firstChangeSeen;
         private volatile boolean trackFinished;
 
         private volatile @Nullable String sessionFailure;
@@ -471,6 +573,9 @@ public final class AgentDebugScenario {
 
         private volatile @Nullable Reply statusBeforeTrack;
         private volatile @Nullable Reply track;
+        private volatile @Nullable Reply fieldOnlyRefusal;
+        private volatile @Nullable Reply getterFallback;
+        private volatile @Nullable Reply getterRemove;
         private volatile @Nullable Reply remove;
 
         /**
@@ -482,7 +587,8 @@ public final class AgentDebugScenario {
 
         private volatile int breakpointId = -1;
         private volatile @Nullable JsonObject breakpointEvent;
-        private volatile @Nullable JsonObject trackEvent;
+        private volatile @Nullable JsonObject firstTrackEvent;
+        private volatile @Nullable JsonObject secondTrackEvent;
 
         private static final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -507,9 +613,10 @@ public final class AgentDebugScenario {
             worker.start();
         }
 
-        /** Registers the tracker and then waits for its event on a daemon thread. */
+        /** Registers the trackers and then waits for their two events on a daemon thread. */
         void startTrack() {
             trackReady = false;
+            firstChangeSeen = false;
             trackFinished = false;
             trackFailure = null;
             Thread worker = new Thread(this::runTrack, "cloudlib-agent-debug-track");
@@ -527,9 +634,14 @@ public final class AgentDebugScenario {
             return sessionFinished;
         }
 
-        /** Whether the track phase has registered its tracker, succeed or fail. */
+        /** Whether the track phase has registered its trackers, succeed or fail. */
         boolean trackReady() {
             return trackReady;
+        }
+
+        /** Whether the track phase has seen the first change, succeed or fail. */
+        boolean firstChangeSeen() {
+            return firstChangeSeen;
         }
 
         /** Whether the track phase is over, succeed or fail. */
@@ -542,15 +654,17 @@ public final class AgentDebugScenario {
             breakpointTarget(argumentValue);
         }
 
-        /** Best-effort cleanup for an aborted run: drop the tracker, then the session. */
+        /** Best-effort cleanup for an aborted run: drop every tracker, then the session. */
         void shutdown() {
             if (port <= 0) {
                 return;
             }
             try {
-                JsonObject name = new JsonObject();
-                name.addProperty("name", trackName);
-                post("/debug/track/remove", name.toString());
+                for (String tracker : new String[]{trackName, getterTrackName}) {
+                    JsonObject name = new JsonObject();
+                    name.addProperty("name", tracker);
+                    post("/debug/track/remove", name.toString());
+                }
             } catch (Throwable ignored) {
                 // Nothing to clean up, or the server is already gone.
             }
@@ -610,23 +724,56 @@ public final class AgentDebugScenario {
                 request.addProperty("name", trackName);
                 request.addProperty("root", "screen");
                 request.addProperty("path", trackPath);
+                request.addProperty("fieldOnly", true);
                 track = post("/debug/track", request.toString());
                 if (!envelopeOk(track)) {
                     trackFailure = "the tracker was not registered: " + describe(track);
                     trackReady = true;
                     return;
                 }
+
+                // The same getter-only path twice: refused while fieldOnly is set, accepted
+                // without it, which is the pair the checks read as "the fallback is still there".
+                JsonObject refused = new JsonObject();
+                refused.addProperty("name", getterTrackName);
+                refused.addProperty("root", "screen");
+                refused.addProperty("path", getterOnlyPath);
+                refused.addProperty("fieldOnly", true);
+                fieldOnlyRefusal = post("/debug/track", refused.toString());
+
+                JsonObject fallback = new JsonObject();
+                fallback.addProperty("name", getterTrackName);
+                fallback.addProperty("root", "screen");
+                fallback.addProperty("path", getterOnlyPath);
+                getterFallback = post("/debug/track", fallback.toString());
                 trackReady = true;
 
-                trackEvent = pollEvent(0L, "track", -1, trackName);
-                JsonObject removeRequest = new JsonObject();
-                removeRequest.addProperty("name", trackName);
-                remove = post("/debug/track/remove", removeRequest.toString());
+                firstTrackEvent = pollEvent(0L, "track", -1, trackName);
+                firstChangeSeen = true;
+                if (firstTrackEvent == null) {
+                    trackFailure = "no first track event was recorded within " + eventDeadlineMs + " ms";
+                    return;
+                }
+
+                secondTrackEvent = pollEvent(eventSeq(firstTrackEvent), "track", -1, trackName);
+                if (secondTrackEvent == null) {
+                    trackFailure = "no second track event was recorded within " + eventDeadlineMs + " ms";
+                    return;
+                }
+
+                remove = removeTracker(trackName);
+                getterRemove = removeTracker(getterTrackName);
             } catch (Throwable t) {
                 trackFailure = "the track conversation failed: " + t;
             } finally {
                 trackFinished = true;
             }
+        }
+
+        private Reply removeTracker(String name) throws Exception {
+            JsonObject request = new JsonObject();
+            request.addProperty("name", name);
+            return post("/debug/track/remove", request.toString());
         }
 
         /**
