@@ -40,7 +40,16 @@ public interface AgentToolService {
      * @return the tree, or {@link AgentErrors#staleScene} when the index is stale and
      *     {@link AgentErrors#routeNotFound} when the prefix names no widget
      */
-    AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix);
+    default AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix) {
+        return uiTree(sceneIndex, maxDepth, routePrefix, false);
+    }
+
+    /**
+     * {@link #uiTree(int, Integer, String)} with a token-budget switch: {@code slim} drops every
+     * {@code style-*} category from every node, which is the bulk of a tree's size, while routes,
+     * types, keys and the remaining categories keep the harness snapshot's shape.
+     */
+    AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix, boolean slim);
 
     /**
      * A deep dump of one element: route, type, key, inspection categories, geometry, layout, state
@@ -64,6 +73,21 @@ public interface AgentToolService {
      * @return the screenshot's path or bytes with its size, or a route/scene error
      */
     AgentResult uiScreenshot(@Nullable Integer sceneIndex, @Nullable String route, int pad, @Nullable String format);
+
+    /**
+     * An annotated export of one scene: a PNG of the frame with a numbered box around every
+     * eligible widget, plus a manifest mapping each number to its route, type, text, bounds (GUI
+     * and pixel), state flags and parent route — one vision call's worth of grounding for picking
+     * an element out of the picture.
+     *
+     * @param sceneIndex index into the {@link #scenes()} snapshot
+     * @param all {@code true} to annotate every effectively visible widget; {@code false}
+     *     annotates only the effectively interactive ones
+     * @param maxMarks the most marks to draw, or {@code null} for the default
+     * @param format {@code "path"} (default) or {@code "base64"}, as {@link #uiScreenshot}
+     * @return the manifest, or {@link AgentErrors#staleScene}/{@link AgentErrors#notRunning}
+     */
+    AgentResult uiExport(int sceneIndex, boolean all, @Nullable Integer maxMarks, @Nullable String format);
 
     /** Arms the in-game picker: every live scene highlights on hover and the next click selects. */
     AgentResult pickerStart();

@@ -158,7 +158,8 @@ public final class AgentHttpServer implements AgentTransport {
                         int scene = requireInt(query, "scene");
                         Integer maxDepth = optionalInt(query, "maxDepth");
                         String routePrefix = query.get("routePrefix");
-                        return hop(() -> tools.uiTree(scene, maxDepth, routePrefix));
+                        boolean slim = optionalBool(query, "slim", false);
+                        return hop(() -> tools.uiTree(scene, maxDepth, routePrefix, slim));
                     }
                     case "/ui/inspect" -> {
                         int scene = requireInt(query, "scene");
@@ -172,6 +173,13 @@ public final class AgentHttpServer implements AgentTransport {
                         int pad = requestedPad != null ? requestedPad : defaultPad;
                         String format = query.get("format");
                         return hop(() -> tools.uiScreenshot(scene, route, pad, format));
+                    }
+                    case "/ui/export" -> {
+                        int scene = requireInt(query, "scene");
+                        boolean all = optionalBool(query, "all", false);
+                        Integer maxMarks = optionalInt(query, "maxMarks");
+                        String format = query.get("format");
+                        return hop(() -> tools.uiExport(scene, all, maxMarks, format));
                     }
                     case "/picker/status" -> {
                         return hop(tools::pickerStatus);
@@ -386,6 +394,20 @@ public final class AgentHttpServer implements AgentTransport {
     private static @Nullable Integer optionalInt(Map<String, String> query, String name) {
         String value = query.get(name);
         return value == null ? null : parseInteger(name, value);
+    }
+
+    private static boolean optionalBool(Map<String, String> query, String name, boolean fallback) {
+        String value = query.get(name);
+        if (value == null) {
+            return fallback;
+        }
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new BadRequest("parameter '" + name + "' is not a boolean: " + value);
     }
 
     private static int parseInteger(String name, String value) {

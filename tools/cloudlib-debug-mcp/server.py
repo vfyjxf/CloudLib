@@ -71,8 +71,9 @@ SERVER_INSTRUCTIONS = (
     "inside a Minecraft client started with `./gradlew runAgentClient` in CloudLib-Agent (or with "
     "the in-game command `/cloudlib agent server start`). Typical flow: cloudlib_health to confirm "
     "the client is up, cloudlib_scenes for a scene index, cloudlib_ui_tree for the whole widget "
-    "tree, cloudlib_ui_inspect for one element, cloudlib_ui_screenshot for pixels, then the "
-    "cloudlib_pick_* trio to let a human click the element they mean."
+    "tree, cloudlib_ui_inspect for one element, cloudlib_ui_screenshot for pixels, "
+    "cloudlib_ui_export for a badge-annotated frame when you need to find a widget visually, then "
+    "the cloudlib_pick_* trio to let a human click the element they mean."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
@@ -330,6 +331,11 @@ def _h_scenes(args):
 
 
 def _h_ui_tree(args):
+    # The server's own default is slim=false; the adapter defaults to true because
+    # the style categories dominate a tree dump and an LLM rarely needs them.
+    slim = args.get("slim")
+    if slim is None:
+        slim = True
     return _proxy(
         "GET",
         "/ui/tree",
@@ -337,6 +343,7 @@ def _h_ui_tree(args):
             "scene": args.get("scene"),
             "maxDepth": args.get("maxDepth"),
             "routePrefix": args.get("routePrefix"),
+            "slim": slim,
         },
     )
 
@@ -376,6 +383,52 @@ def _h_ui_screenshot(args):
         return _ok(trimmed, extra_content=[{"type": "image", "data": encoded, "mimeType": mime}])
 
     return _ok(payload)
+
+
+def _elide_export_base64(payload):
+    """Copy of a /ui/export envelope with data.image.base64 removed.
+
+    The annotated PNG is delivered as a real MCP image block, so the base64 blob
+    only repeats itself (and inflates the text) if it stays in the manifest JSON.
+    """
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return payload
+    image = data.get("image")
+    if not isinstance(image, dict) or "base64" not in image:
+        return payload
+    trimmed = dict(payload)
+    trimmed["data"] = dict(data)
+    trimmed["data"]["image"] = {key: value for key, value in image.items() if key != "base64"}
+    return trimmed
+
+
+def _h_ui_export(args):
+    # The whole point is one vision call: always ask for inline pixels, then hand
+    # the annotated PNG over as an image block and the badge manifest as text.
+    payload = _request(
+        "GET",
+        "/ui/export",
+        query={
+            "scene": args.get("scene"),
+            "all": args.get("all"),
+            "maxMarks": args.get("maxMarks"),
+            "format": "base64",
+        },
+    )
+
+    manifest = _elide_export_base64(payload)
+
+    data = payload.get("data") if isinstance(payload, dict) else None
+    image = data.get("image") if isinstance(data, dict) else None
+    encoded = image.get("base64") if isinstance(image, dict) else None
+    if not isinstance(encoded, str) or len(encoded) < 128:
+        return _ok(manifest)
+
+    mime = image.get("mimeType") or image.get("mime") or "image/png"
+    if not isinstance(mime, str) or "/" not in mime:
+        mime = "image/png"
+    return _ok(manifest, extra_content=[{"type": "image", "data": encoded, "mimeType": mime}])
 
 
 def _h_pick_start(args):
@@ -435,6 +488,13 @@ _SCHEMA_UI_TREE = {
             "type": "string",
             "description": "Return only the subtree under this route, e.g. 'Inventory#0/Panel#1'.",
         },
+        "slim": {
+            "type": "boolean",
+            "default": True,
+            "description": "Drop every style-* category from every node — the bulk of a tree's "
+            "size. Defaults to true here to save tokens; pass false to get the style categories "
+            "back when you are debugging rendering.",
+        },
     },
     "required": ["scene"],
     "additionalProperties": False,
@@ -469,6 +529,27 @@ _SCHEMA_UI_SCREENSHOT = {
             "data, which this adapter forwards to the host as an MCP image block.",
         },
     },
+    "additionalProperties": False,
+}
+
+_SCHEMA_UI_EXPORT = {
+    "type": "object",
+    "properties": {
+        "scene": {"type": "integer", "description": "Scene index from cloudlib_scenes."},
+        "all": {
+            "type": "boolean",
+            "default": False,
+            "description": "Annotate every visible widget instead of only the interactive ones. "
+            "Default false; use true when the widget you mean is not reported as interactive.",
+        },
+        "maxMarks": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Cap the number of marked widgets (the manifest is truncated to this and "
+            "the rest are counted in 'omitted'). Omit for the server default.",
+        },
+    },
+    "required": ["scene"],
     "additionalProperties": False,
 }
 
@@ -507,7 +588,9 @@ TOOL_GROUPS = {
             "cloudlib_ui_tree",
             "Dump the widget tree of a scene as JSON (type, key, route, categories, children per "
             "node — the same shape as the harness tree snapshots) with the stable routes used by "
-            "cloudlib_ui_inspect. Use maxDepth or routePrefix to keep large trees manageable.",
+            "cloudlib_ui_inspect. Use maxDepth or routePrefix to keep large trees manageable. "
+            "slim defaults to true and drops every style-* category (the bulk of the tree's size); "
+            "pass slim=false when you need the style categories.",
             _SCHEMA_UI_TREE,
             _h_ui_tree,
         ),
@@ -525,6 +608,19 @@ TOOL_GROUPS = {
             "build/cloudlib-agent/shots/, i.e. runs/agent/build/... under runAgentClient).",
             _SCHEMA_UI_SCREENSHOT,
             _h_ui_screenshot,
+        ),
+        (
+            "cloudlib_ui_export",
+            "Annotated scene export for locating a widget in one vision call. Returns the frame PNG "
+            "with a numbered badge drawn on each marked widget, plus a manifest whose marks[].n is "
+            "that badge number and whose marks[].route is the route to hand to cloudlib_ui_inspect. "
+            "By default only interactive widgets are marked; pass all=true to annotate every visible "
+            "widget (needed when the widget you mean is not interactive). The PNG is delivered as an "
+            "MCP image block and the manifest as JSON text; the manifest also carries the frame and "
+            "image sizes, scaleX/scaleY, markCount and omitted (widgets dropped by maxMarks or "
+            "off-frame).",
+            _SCHEMA_UI_EXPORT,
+            _h_ui_export,
         ),
     ],
     "picker": [

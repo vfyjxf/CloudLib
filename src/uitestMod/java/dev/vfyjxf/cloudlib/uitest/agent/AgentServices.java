@@ -62,7 +62,12 @@ public final class AgentServices {
         }
 
         @Override
-        public AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix) {
+        public AgentResult uiTree(
+            int sceneIndex,
+            @Nullable Integer maxDepth,
+            @Nullable String routePrefix,
+            boolean slim
+        ) {
             return unavailable();
         }
 
@@ -83,6 +88,11 @@ public final class AgentServices {
 
         @Override
         public AgentResult pickerStart() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult uiExport(int sceneIndex, boolean all, @Nullable Integer maxMarks, @Nullable String format) {
             return unavailable();
         }
 

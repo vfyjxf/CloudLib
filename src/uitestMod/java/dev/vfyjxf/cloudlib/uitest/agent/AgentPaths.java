@@ -26,6 +26,11 @@ public final class AgentPaths {
         return mkdirs(baseDir().resolve("shots"));
     }
 
+    /** The annotated screenshots written by {@code /ui/export}. */
+    public static Path exportsDir() {
+        return mkdirs(baseDir().resolve("exports"));
+    }
+
     /** The port-discovery file {@code agent-server.json} for out-of-process clients. */
     public static Path serverInfoFile() {
         return baseDir().resolve("agent-server.json");

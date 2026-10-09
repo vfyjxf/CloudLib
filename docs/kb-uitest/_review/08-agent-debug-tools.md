@@ -69,3 +69,22 @@ code that writes it, the four empirically observed facts (working-directory arti
 panel strip, the `%XX`/`+` decoding, the stale discovery file) each tied to the source line that
 explains the mechanism, 3-column table, 8169/8192 bytes, 0 CJK, all cross-links resolve, and
 `kb_check.py` reports PASS 8 files, 0 failures, 0 warnings.
+
+## Addendum 2026-10-09 — the annotated export (`/ui/export`) and the slim tree
+
+- **What changed.** The surface gained `GET /ui/export` (a frame PNG with a numbered badge per
+  eligible widget plus a manifest grounding each number), a `slim` parameter on `/ui/tree` that
+  drops `style-*` categories, and `liveScenesVersion` on `/ui/inspect`. New sources:
+  `UiExport` (the eligibility walk: mounted + effectively visible, plus effectively interactive
+  unless `all=true`), `MarkAnnotator` (the badge renderer; coincident boxes shift badges right),
+  `AgentPaths.exportsDir()`. `AgentToolService` keeps the old 3-arg `uiTree` as a default method.
+- **Anchors re-verified.** `AgentToolServiceImpl.java:125,182,219,532,538,595,615,645`,
+  `UiExport.java:59`, `MarkAnnotator.java:56`, `AgentPaths.java:20,25,30,35,40` and
+  `AgentHttpServer.java:146,218` all resolve on-construct after the edit.
+- **Scenario count fixed.** The topic said "three agenttools scenarios"; the group now has five
+  (`agentService`, `agentHttp`, `agentPicker`, `agentExport`, `devtoolsSnapshot`) — the stale count
+  was a finding of the 2026-10-09 architecture review and is corrected in the topic.
+- **Budget.** 8163/8192 bytes after the swap-out edits; `kb_check.py` PASS, 0 failures, 0 warnings.
+- **Verification.** `cloudlib.agentExport` passes 10/10 checks over the loopback transport; the
+  written PNG was pixel-probed to confirm the accent border, the dark digit ink and the badge
+  side-shift on coincident boxes.

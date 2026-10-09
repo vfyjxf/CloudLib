@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the ten `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the eleven `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -117,9 +117,10 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | --- | --- | --- |
 | `cloudlib_health` | `GET /health` | — |
 | `cloudlib_scenes` | `GET /scenes` | — |
-| `cloudlib_ui_tree` | `GET /ui/tree` | `scene` (required), `maxDepth`, `routePrefix` |
+| `cloudlib_ui_tree` | `GET /ui/tree` | `scene` (required), `maxDepth`, `routePrefix`, `slim` (default **true** here) |
 | `cloudlib_ui_inspect` | `GET /ui/inspect` | `scene` (required), `route` (required) |
 | `cloudlib_ui_screenshot` | `GET /ui/screenshot` | `scene`, `route`, `pad`, `format` (`path`\|`base64`) |
+| `cloudlib_ui_export` | `GET /ui/export` | `scene` (required), `all`, `maxMarks` |
 | `cloudlib_pick_start` | `POST /picker/start` | — |
 | `cloudlib_pick_status` | `GET /picker/status` | — |
 | `cloudlib_pick_cancel` | `POST /picker/cancel` | — |
@@ -132,12 +133,26 @@ host can look at the UI directly. The PNG file is still written either way, unde
 `build/cloudlib-agent/shots/` relative to the client's working directory
 (`runs/agent/build/cloudlib-agent/shots/` for `runAgentClient`).
 
+`cloudlib_ui_export` is the "find a widget visually" tool: it always requests `format=base64`, so
+it returns the frame PNG with a numbered badge drawn on each marked widget as an MCP **image**
+block, plus the manifest as JSON text (`data.image.base64` is stripped from that text — the pixels
+are already the image block). Each `data.marks[]` entry's `n` is the badge number on the picture and
+its `route` is what `cloudlib_ui_inspect` takes, which is the intended loop: one vision call to
+locate the widget, then reference it by route. By default only interactive widgets are marked; pass
+`all=true` to annotate every visible widget. `maxMarks` caps the manifest (the leftover is counted
+in `data.omitted`). The manifest also carries `data.frame`
+(`pixelWidth`/`pixelHeight`/`guiWidth`/`guiHeight`/`scaleX`/`scaleY`) and `data.image`
+(`path`/`width`/`height`) for mapping between GUI and pixel coordinates.
+
 `cloudlib_ui_tree` nodes are `{type, key, route, categories, children}`; geometry, layout and state
-flags come from `cloudlib_ui_inspect`, not the tree dump.
+flags come from `cloudlib_ui_inspect`, not the tree dump. `slim` defaults to **true** in the adapter
+(the server's own default is `false`): it drops every `style-*` category from every node, which is
+the bulk of a tree's size. Pass `slim=false` when you need the style categories.
 
 Recommended flow: `cloudlib_health` → `cloudlib_scenes` → `cloudlib_ui_tree` →
-`cloudlib_ui_inspect` → `cloudlib_ui_screenshot`, and `cloudlib_pick_start` → poll
-`cloudlib_pick_status` → `cloudlib_pick_cancel` when you need a human to point at an element.
+`cloudlib_ui_inspect` → `cloudlib_ui_screenshot`, `cloudlib_ui_export` when you need to find a
+widget in the picture, and `cloudlib_pick_start` → poll `cloudlib_pick_status` →
+`cloudlib_pick_cancel` when you need a human to point at an element.
 
 ### Error behaviour
 
@@ -179,6 +194,7 @@ beside the index you take — an index from an older snapshot is the `STALE_SCEN
 ```bash
 curl -sG "$BASE/ui/tree" -d scene=0 -d maxDepth=3 | python3 -m json.tool
 curl -sG "$BASE/ui/tree" -d scene=0 --data-urlencode "routePrefix=Inventory#0/Panel#1" | python3 -m json.tool
+curl -sG "$BASE/ui/tree" -d scene=0 -d slim=true | python3 -m json.tool   # drop style-* (adapter default)
 ```
 
 **Inspect one widget** — always percent-encode the route. A raw `#` starts a URL fragment and would
@@ -199,6 +215,14 @@ curl -sG "$BASE/ui/screenshot" -d scene=0 | python3 -m json.tool
 curl -sG "$BASE/ui/screenshot" -d scene=0 --data-urlencode "route=Inventory#0" -d pad=12 | python3 -m json.tool
 curl -sG "$BASE/ui/screenshot" -d format=base64 -o shot.json        # inline pixels; the PNG file is still written
 python3 -c "import json,base64;open('shot.png','wb').write(base64.b64decode(json.load(open('shot.json'))['data']['base64']))"
+```
+
+**Export** — badge-annotated frame plus a manifest mapping each badge to a route
+
+```bash
+curl -sG "$BASE/ui/export" -d scene=0 -d format=base64 -o export.json
+curl -sG "$BASE/ui/export" -d scene=0 -d all=true -d maxMarks=40 -o export.json   # every visible widget
+python3 -c "import json,base64;d=json.load(open('export.json'))['data'];open('export.png','wb').write(base64.b64decode(d['image']['base64']));print([m['n'] for m in d['marks']][:10], d['markCount'], d['omitted'])"
 ```
 
 **Picker** — let a human click the element they mean
@@ -335,4 +359,6 @@ The module docstring has the three-step recipe.
 ## Files
 
 - `server.py` — the whole adapter (stdlib only).
+- `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess; handlers with
+  the HTTP GET stubbed). Run `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
 - `README.md` — this file.

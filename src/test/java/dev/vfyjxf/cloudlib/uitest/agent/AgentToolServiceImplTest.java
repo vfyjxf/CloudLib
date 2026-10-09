@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.uitest.agent;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
@@ -221,6 +222,91 @@ class AgentToolServiceImplTest {
         AgentToolServiceImpl service = service(fixture.scene);
         ok(service.scenes());
         assertEquals(AgentErrors.badRequest, Objects.requireNonNull(service.uiTree(0, -1, null).errorCode()));
+    }
+
+    @Test
+    void theSlimTreeDropsStyleCategoriesOnly() {
+        Fixture fixture = fixture();
+        AgentToolServiceImpl service = service(fixture.scene);
+        ok(service.scenes());
+
+        JsonObject full = ok(service.uiTree(0, null, null)).getAsJsonObject("root");
+        assertTrue(hasStyleCategory(full), "the fixture's styled widgets produce style-* categories");
+
+        JsonObject data = ok(service.uiTree(0, null, null, true));
+        assertTrue(data.get("slim").getAsBoolean());
+        JsonObject slim = data.getAsJsonObject("root");
+        assertFalse(hasStyleCategory(slim), "no style-* category survives a slim dump");
+        assertEquals(
+            data.get("nodeCount").getAsInt(),
+            ok(service.uiTree(0, null, null)).get("nodeCount").getAsInt(),
+            "slimming never drops nodes"
+        );
+        assertEquals(full.get("route"), slim.get("route"));
+        assertEquals(full.get("type"), slim.get("type"));
+    }
+
+    @Test
+    void inspectCarriesTheSnapshotVersion() {
+        Fixture fixture = fixture();
+        AgentToolServiceImpl service = service(fixture.scene);
+        long version = ok(service.scenes()).get("liveScenesVersion").getAsLong();
+        assertEquals(version, ok(service.uiInspect(0, "/alpha")).get("liveScenesVersion").getAsLong());
+    }
+
+    @Test
+    void exportCollectsChainedEligibilityInTreeOrder() {
+        Fixture fixture = fixture();
+
+        List<UiExport.Candidate> all = UiExport.collect(fixture.scene, true, UiExport.defaultMaxMarks);
+        assertEquals(5, all.size());
+        assertEquals("", all.get(0).route());
+        assertEquals("/alpha", all.get(1).route());
+        assertEquals("/panel", all.get(3).route());
+        assertEquals("/panel/inner", all.get(4).route());
+        assertEquals("/panel", all.get(4).parentRoute());
+        assertEquals(5, all.get(4).n());
+
+        // the default filter keeps everything here because the whole fixture is interactive
+        assertEquals(5, UiExport.collect(fixture.scene, false, UiExport.defaultMaxMarks).size());
+
+        // a hidden widget drops out of both filters, its visible sibling stays
+        Widget inner = AgentRoutes.resolve(fixture.scene, "/panel/inner");
+        Objects.requireNonNull(inner).setVisible(false);
+        assertEquals(4, UiExport.collect(fixture.scene, false, UiExport.defaultMaxMarks).size());
+        assertEquals(4, UiExport.collect(fixture.scene, true, UiExport.defaultMaxMarks).size());
+        inner.setVisible(true);
+
+        // a non-interactive subtree drops out of the default filter but not of all
+        Widget panel = AgentRoutes.resolve(fixture.scene, "/panel");
+        Objects.requireNonNull(panel).setInteractive(false);
+        List<UiExport.Candidate> interactiveOnly = UiExport.collect(fixture.scene, false, UiExport.defaultMaxMarks);
+        assertEquals(3, interactiveOnly.size());
+        assertEquals(5, UiExport.collect(fixture.scene, true, UiExport.defaultMaxMarks).size());
+        panel.setInteractive(true);
+
+        // the cap wins over eligibility
+        assertEquals(2, UiExport.collect(fixture.scene, true, 2).size());
+    }
+
+    private static boolean hasStyleCategory(JsonObject node) {
+        JsonElement categories = node.get("categories");
+        if (categories instanceof JsonObject categoryObject) {
+            for (String name : categoryObject.keySet()) {
+                if (name.startsWith("style-")) {
+                    return true;
+                }
+            }
+        }
+        JsonElement children = node.get("children");
+        if (children instanceof JsonArray childArray) {
+            for (JsonElement child : childArray) {
+                if (child instanceof JsonObject childObject && hasStyleCategory(childObject)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Test

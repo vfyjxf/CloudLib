@@ -6,6 +6,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
@@ -15,6 +16,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.host.ScreenSceneHost;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
 import dev.vfyjxf.cloudlib.uitest.api.Scenes;
+import dev.vfyjxf.cloudlib.uitest.capture.FrameCapture;
 import dev.vfyjxf.cloudlib.uitest.capture.TreeSnapshotsImpl;
 import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.tree.Layout;
@@ -22,8 +24,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -117,7 +122,7 @@ public final class AgentToolServiceImpl implements AgentToolService {
     }
 
     @Override
-    public AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix) {
+    public AgentResult uiTree(int sceneIndex, @Nullable Integer maxDepth, @Nullable String routePrefix, boolean slim) {
         if (maxDepth != null && maxDepth < 0) {
             return AgentResult.error(AgentErrors.badRequest, "maxDepth must not be negative: " + maxDepth);
         }
@@ -153,6 +158,9 @@ public final class AgentToolServiceImpl implements AgentToolService {
             }
             root = nodeJson(subtreeRoot, subtreeRoute, 0, maxDepth);
         }
+        if (slim) {
+            stripStyleCategories(root);
+        }
 
         JsonObject data = new JsonObject();
         data.addProperty("schema", TreeSnapshotsImpl.schema);
@@ -165,6 +173,7 @@ public final class AgentToolServiceImpl implements AgentToolService {
         data.addProperty("nodeCount", countNodes(root));
         data.addProperty("maxDepth", maxDepth);
         data.addProperty("routePrefix", routePrefix);
+        data.addProperty("slim", slim);
         data.add("root", root);
         return AgentResult.ok(data);
     }
@@ -192,6 +201,7 @@ public final class AgentToolServiceImpl implements AgentToolService {
         JsonObject data = new JsonObject();
         data.addProperty("route", resolvedRoute);
         data.addProperty("type", widget.inspectionTypeName());
+        data.addProperty("liveScenesVersion", current.version());
         data.add("key", keyJson(widget.key()));
         data.add("categories", categoriesJson(widget));
         data.add("geometry", geometryJson(widget));
@@ -203,6 +213,197 @@ public final class AgentToolServiceImpl implements AgentToolService {
         data.addProperty("parentRoute", parentRoute);
         data.add("childRoutes", childRoutesJson(scene, widget));
         return AgentResult.ok(data);
+    }
+
+    @Override
+    public AgentResult uiExport(int sceneIndex, boolean all, @Nullable Integer maxMarks, @Nullable String format) {
+        String requestedFormat = format == null || format.isBlank() ? "path" : format;
+        if (!"path".equals(requestedFormat) && !"base64".equals(requestedFormat)) {
+            return AgentResult.error(AgentErrors.badRequest, "unknown format '" + format + "' — use path or base64");
+        }
+        if (maxMarks != null && maxMarks < 1) {
+            return AgentResult.error(AgentErrors.badRequest, "maxMarks must be positive: " + maxMarks);
+        }
+        Snapshot current = snapshot;
+        Scene scene = sceneAt(current, sceneIndex);
+        if (scene == null) {
+            return AgentResult.error(
+                AgentErrors.staleScene,
+                "scene " + sceneIndex + " is not in the current liveScenes snapshot; call /scenes again"
+            );
+        }
+        List<UiExport.Candidate> candidates = UiExport
+                .collect(scene, all, maxMarks == null ? UiExport.defaultMaxMarks : maxMarks);
+        try (FrameCapture frame = FrameCapture.grab()) {
+            if (frame == null) {
+                return AgentResult.error(AgentErrors.notRunning, "no render target — there is no frame to capture");
+            }
+            NativeImage image = frame.image();
+            int frameWidth = image.getWidth();
+            int frameHeight = image.getHeight();
+            double scaleX = (double) frameWidth / Math.max(1, frame.guiWidth());
+            double scaleY = (double) frameHeight / Math.max(1, frame.guiHeight());
+
+            JsonArray marks = new JsonArray();
+            List<Rect> boxes = new ArrayList<>();
+            int omitted = 0;
+            for (UiExport.Candidate candidate : candidates) {
+                Rect pixelRect = FrameCapture.cropRect(
+                    frameWidth,
+                    frameHeight,
+                    frame.guiWidth(),
+                    frame.guiHeight(),
+                    candidate.boundsGui(),
+                    0
+                );
+                if (pixelRect == null) {
+                    omitted++;
+                    continue;
+                }
+                boxes.add(pixelRect);
+                marks.add(markJson(candidate, boxes.size(), pixelRect, clipped(candidate.boundsGui(), frame)));
+            }
+            if (!boxes.isEmpty()) {
+                MarkAnnotator.annotate(nativePixels(image), boxes, (int) Math.round(scaleX));
+            }
+            Path path = exportPath();
+            try {
+                FrameCapture.write(image, path);
+            } catch (IOException e) {
+                return AgentResult.error(AgentErrors.internal, "could not write " + path + ": " + e);
+            }
+
+            JsonObject frameJson = new JsonObject();
+            frameJson.addProperty("pixelWidth", frameWidth);
+            frameJson.addProperty("pixelHeight", frameHeight);
+            frameJson.addProperty("guiWidth", frame.guiWidth());
+            frameJson.addProperty("guiHeight", frame.guiHeight());
+            frameJson.addProperty("scaleX", scaleX);
+            frameJson.addProperty("scaleY", scaleY);
+
+            JsonObject imageJson = new JsonObject();
+            imageJson.addProperty("path", path.toAbsolutePath().toString());
+            imageJson.addProperty("width", frameWidth);
+            imageJson.addProperty("height", frameHeight);
+            if ("base64".equals(requestedFormat)) {
+                try {
+                    imageJson.addProperty("base64", Base64.getEncoder().encodeToString(Files.readAllBytes(path)));
+                } catch (IOException e) {
+                    return AgentResult.error(AgentErrors.internal, "could not read back " + path + ": " + e);
+                }
+            }
+
+            JsonObject data = new JsonObject();
+            data.addProperty("schema", UiExport.schema);
+            data.addProperty("scene", sceneIndex);
+            data.addProperty("liveScenesVersion", current.version());
+            data.addProperty("kind", kindOf(scene));
+            data.addProperty("screenClass", hostedScreenClass(scene));
+            data.addProperty("filter", all ? "all" : "interactive");
+            data.add("frame", frameJson);
+            data.add("image", imageJson);
+            data.add("marks", marks);
+            data.addProperty("markCount", marks.size());
+            data.addProperty("omitted", omitted);
+            return AgentResult.ok(data);
+        } catch (RuntimeException e) {
+            return AgentResult.error(AgentErrors.internal, "the frame could not be captured: " + e);
+        }
+    }
+
+    /** One manifest entry: the badge number {@code n} on the picture and everything it grounds. */
+    private static JsonObject markJson(UiExport.Candidate candidate, int n, Rect pixelRect, boolean clipped) {
+        JsonObject mark = new JsonObject();
+        mark.addProperty("n", n);
+        mark.addProperty("route", candidate.route());
+        mark.addProperty("type", candidate.type());
+        mark.addProperty("key", candidate.key());
+        mark.addProperty("text", candidate.text());
+        mark.add("boundsGui", boundsJson(candidate.boundsGui()));
+        mark.add("boundsPixel", boundsJson(pixelRect));
+        mark.addProperty("visible", candidate.visible());
+        mark.addProperty("interactive", candidate.interactive());
+        mark.addProperty("focused", candidate.focused());
+        mark.addProperty("zIndex", candidate.zIndex());
+        mark.addProperty("parentRoute", candidate.parentRoute());
+        mark.addProperty("clipped", clipped);
+        return mark;
+    }
+
+    private static JsonObject boundsJson(Rect bounds) {
+        JsonObject json = new JsonObject();
+        json.addProperty("x", bounds.x());
+        json.addProperty("y", bounds.y());
+        json.addProperty("width", bounds.width());
+        json.addProperty("height", bounds.height());
+        return json;
+    }
+
+    /** Whether the GUI-space box reaches past the frame, so the drawn box shows only part of it. */
+    private static boolean clipped(Rect boundsGui, FrameCapture frame) {
+        return boundsGui.x() < 0
+                || boundsGui.y() < 0
+                || boundsGui.right() > frame.guiWidth()
+                || boundsGui.bottom() > frame.guiHeight();
+    }
+
+    /** The frame as the annotator's pixel surface, translating ARGB into the image's ABGR packing. */
+    private static MarkAnnotator.Pixels nativePixels(NativeImage image) {
+        return new MarkAnnotator.Pixels() {
+            @Override
+            public int width() {
+                return image.getWidth();
+            }
+
+            @Override
+            public int height() {
+                return image.getHeight();
+            }
+
+            @Override
+            public void set(int x, int y, int argb) {
+                image.setPixelRGBA(x, y, argbToAbgr(argb));
+            }
+        };
+    }
+
+    /** {@code NativeImage} packs a pixel as ABGR; the annotator speaks logical ARGB. */
+    private static int argbToAbgr(int argb) {
+        return (argb & 0xFF00FF00) | ((argb & 0xFF) << 16) | ((argb >>> 16) & 0xFF);
+    }
+
+    private static Path exportPath() {
+        Path dir = AgentPaths.exportsDir();
+        String base = "export_" + System.currentTimeMillis();
+        Path candidate = dir.resolve(base + ".png");
+        for (int n = 1; Files.exists(candidate); n++) {
+            candidate = dir.resolve(base + "_" + n + ".png");
+        }
+        return candidate;
+    }
+
+    /** Removes every {@code style-*} category from {@code node} and its descendants, in place. */
+    private static void stripStyleCategories(JsonObject node) {
+        JsonElement categories = node.get("categories");
+        if (categories instanceof JsonObject categoryObject) {
+            List<String> styleKeys = new ArrayList<>();
+            for (String name : categoryObject.keySet()) {
+                if (name.startsWith("style-")) {
+                    styleKeys.add(name);
+                }
+            }
+            for (String name : styleKeys) {
+                categoryObject.remove(name);
+            }
+        }
+        JsonElement children = node.get("children");
+        if (children instanceof JsonArray childArray) {
+            for (JsonElement child : childArray) {
+                if (child instanceof JsonObject childObject) {
+                    stripStyleCategories(childObject);
+                }
+            }
+        }
     }
 
     @Override
