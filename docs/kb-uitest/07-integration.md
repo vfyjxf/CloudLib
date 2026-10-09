@@ -28,7 +28,7 @@ The harness is a dev-only mod of its own, `cloudlibuitest`, built from three Clo
 | `UiTestSupport.placeMachine` / `awaitFacePanel` / `awaitMachinePanels` / `aimAt` | the consumer scene | pad at y=4, machine two blocks north (`UiTestSupport.java:317,55,61`); face waits on the face panel alone, the machine helper adds the docked tag (`:351,329`); `aimAt(builder,key)` corrects off the live projection and waits for the camera (`:198,218`) |
 | `UiTestSupport.contentLines` / `contentShowsText` | presenter output | walks the widget the content factory produced, so a served value must reach the presenter, not just the engine (`UiTestSupport.java:284,270,255`) |
 | `EmbodiedSupport.track(TestContext,Vec3)` | per-frame camera correction | mouse-look path via `turnBy`, interpolated eye position, stops inside 1.5° (`EmbodiedSupport.java:82,103,41`) |
-| gradle surfaces | how a run starts | CloudLib owns `runClientTests`/`runMpTest`/`runGameTestServer` (`build.gradle:80`); `verifyUiTest`/`verifyMpTest` are fail-closed finalizers reading `report.json` (`gradle/cloudlib-uitest.gradle:212`, `gradle/cloudlib-mptest.gradle:146`) |
+| gradle surfaces | how a run starts | CloudLib owns `runClientTests`/`runMpTest`/`runGameTestServer` (`build.gradle:80`) plus the dev-only `runAgentClient` client in `runs/agent` (`-PclAgentPort`; loads the harness mod) (`build.gradle:103,105,107,153,157`); `verifyUiTest`/`verifyMpTest` fail closed on `report.json` (`gradle/cloudlib-uitest.gradle:212`, `gradle/cloudlib-mptest.gradle:146`) |
 
 ## Minimal example
 
@@ -48,9 +48,9 @@ Drawn from `scenario:nimbus.presenterContent`, `scenario:nimbus.panelFromSource`
 
 ## Contracts & pitfalls
 
-- Never let a harness class reach the shipped jar: `verifyHarnessIsolation` fails on any `dev/vfyjxf/cloudlib/uitest/` or `mixin/uitest/` entry, a missing `cloudlib.mixins.json`, or any `uitest` mention in it (`gradle/cloudlib-uitest.gradle:245,257,263,269`), and `check` depends on that task (`:280`).
+- Never let a harness class reach the shipped jar: `verifyHarnessIsolation` fails on any `dev/vfyjxf/cloudlib/uitest/` or `mixin/uitest/` entry, a missing `cloudlib.mixins.json`, or any `uitest` mention in it (`gradle/cloudlib-uitest.gradle:245,257,263,269`); `check` depends on that task (`:280`).
 - Never put the harness on a consumer's runtime classpath: Nimbus declares it `devCompileOnly`/`uitestCompileOnly` (`../NimbusProjection/build.gradle:240-241`) and stages the jar into `runs/<run>/mods`, deleting stale jars first (`../NimbusProjection/gradle/cloudlib-uitest.gradle:84,99`); `verifyRunIsolation` asserts each harness run loads exactly `nimbus,nimbusuitest` and no plain run stages it (`../NimbusProjection/build.gradle:327,375`).
-- Never ship demo/dev classes: `verifyJarPurity` fails the published jar on any `demo/`, `dev/`, `uitest/`, `content/perf/` or `content/admin/` class (`../NimbusProjection/build.gradle:397,401`), and `build` depends on it (`:422`).
+- Never ship demo/dev classes: `verifyJarPurity` fails the published jar on any `demo/`, `dev/`, `uitest/`, `content/perf/` or `content/admin/` class (`../NimbusProjection/build.gradle:397,401`); `build` depends on it (`:422`).
 - A run without its property does nothing: the consumer's `runClientTests` minus `-PclTest` boots the harness mod and runs nothing (`../NimbusProjection/gradle/cloudlib-uitest.gradle:228,231`), and a missing report is itself the failure (`gradle/cloudlib-uitest.gradle:160,162`).
 - Never combine `-PclTestHeadless` with `-PclTestInputMode=REAL`: the solo harness script in each repo rejects it at configuration time (`gradle/cloudlib-uitest.gradle:39`).
 - Never assume `runGameTestServer` exists downstream: CloudLib declares the run and enables both namespaces (`build.gradle:80,84`); Nimbus declares none (`../NimbusProjection/.github/workflows/client-tests.yml:150`).

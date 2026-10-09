@@ -62,6 +62,21 @@ public final class AgentServices {
         }
 
         @Override
+        public AgentResult jvmThreads(boolean includeStacks) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult jvmMemory() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult jvmPerf() {
+            return unavailable();
+        }
+
+        @Override
         public AgentResult uiTree(
             int sceneIndex,
             @Nullable Integer maxDepth,

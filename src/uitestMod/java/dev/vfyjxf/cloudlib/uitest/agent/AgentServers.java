@@ -45,8 +45,14 @@ public final class AgentServers {
         synchronized (lock) {
             if (transport.isRunning()) {
                 transport.stop();
+                AgentServerState.stopped();
             }
-            transport.start(port);
+            try {
+                transport.start(port);
+            } catch (RuntimeException e) {
+                deleteServerInfo();
+                throw e;
+            }
             int boundPort = transport.port();
             AgentServerState.running(boundPort);
             writeServerInfo(boundPort);

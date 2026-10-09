@@ -12,7 +12,7 @@ public final class AgentServerState {
 
     private AgentServerState() {}
 
-    /** Publishes a newly bound port; the start timestamp latches on the first start. */
+    /** Publishes a newly bound port; the start timestamp latches on the first start after a stop. */
     public static void running(int port) {
         if (boundPort < 0) {
             startedAtMs = System.currentTimeMillis();

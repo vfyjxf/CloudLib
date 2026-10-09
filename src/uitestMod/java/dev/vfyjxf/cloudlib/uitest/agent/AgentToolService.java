@@ -4,7 +4,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The agent debug service behind the v1 HTTP API: scenes, the widget tree, per-element inspection
- * and screenshots, the in-game element picker, and the uitest bridge.
+ * and screenshots, the in-game element picker, the uitest bridge, and JVM diagnostics (threads,
+ * memory, frame health).
  *
  * <p><b>Threading.</b> Every method is called on the Minecraft client thread only — the
  * implementation reads {@code Scene}, {@code Widget} and client state directly and holds no locks.
@@ -29,6 +30,18 @@ public interface AgentToolService {
 
     /** The live scenes as {@code [{index, kind, screenClass, rootType, widgetCount}]}. */
     AgentResult scenes();
+
+    /**
+     * The JVM's threads: counts, deadlock detection, and one entry per live thread with its state;
+     * {@code includeStacks} attaches each thread's stack trace.
+     */
+    AgentResult jvmThreads(boolean includeStacks);
+
+    /** The JVM's memory: heap and non-heap usage, memory pools, GC counters and loaded classes. */
+    AgentResult jvmMemory();
+
+    /** Frame-level health of the client: fps, pause state, game state and the current screen. */
+    AgentResult jvmPerf();
 
     /**
      * The widget tree of one scene, shaped like a {@code TreeSnapshotsImpl} snapshot, optionally

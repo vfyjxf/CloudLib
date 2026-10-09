@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.vfyjxf.cloudlib.api.ui.base.BasicScreen;
+import dev.vfyjxf.cloudlib.api.ui.base.Scene;
+import dev.vfyjxf.cloudlib.api.ui.debug.DebugOverlay;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.ui.widget.ButtonWidget;
 import dev.vfyjxf.cloudlib.ui.widget.ColumnWidget;
@@ -41,6 +43,11 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
  * — a leftover from an earlier DevTools session is never mistaken for this scenario's pick. The
  * route the pick reports is compared against the route the tree dump prints for the same button, so
  * the picker's route is pinned to the service's route grammar rather than to a literal.
+ *
+ * <p>The second half pins the {@code stoppedReason} contract: a pick reports {@code "picked"},
+ * re-arming clears the reason, and dropping inspect mode without a selection — what ESC and a click
+ * on empty space both do — is noticed by the tick watcher and reported as {@code "disarmed"} instead
+ * of leaving the picker armed forever.
  */
 @ClientScenario(
     name = "cloudlib.agentPicker",
@@ -113,6 +120,24 @@ public final class AgentPickerScenario {
                     () -> probe.pickShotBytes() > 0,
                     () -> "screenshotPath=" + probe.pickMember("screenshotPath") + " bytes=" + probe.pickShotBytes()
                 )
+                .check(
+                    "the pick is why the picker stopped",
+                    () -> "picked".equals(probe.stoppedReason()),
+                    () -> "stoppedReason=" + probe.stoppedReason()
+                )
+
+                .action("re-arm the picker", context -> probe.rearm())
+                .check(
+                    "re-arming clears the stopped reason",
+                    () -> probe.stoppedReason() == null,
+                    () -> "stoppedReason=" + probe.stoppedReason()
+                ).action("drop inspect mode the way ESC does", context -> probe.disarmAsEscape())
+                .waitUntil("the watcher notices the selection-less exit", probe::pollDisarmed)
+                .check(
+                    "the picker reports the disarm instead of staying armed forever",
+                    () -> "disarmed".equals(probe.disarmedReason),
+                    () -> "stoppedReason=" + probe.disarmedReason
+                )
 
                 .teardown(() -> {
                     AgentServices.tools().pickerCancel();
@@ -138,6 +163,7 @@ public final class AgentPickerScenario {
         private int watchedScenes = -1;
         private long baselinePickAt = Long.MIN_VALUE;
         private @Nullable JsonObject pick;
+        private @Nullable String disarmedReason;
 
         /** Snapshots the live scenes and resolves this scenario's screen scene. */
         void readScenes() {
@@ -173,6 +199,47 @@ public final class AgentPickerScenario {
             baselinePickAt = pickAt(AgentServices.tools().pickerStatus());
             startResult = AgentServices.tools().pickerStart();
             watchedScenes = watchedCount(startResult);
+        }
+
+        /** Arms again after the first pick disarmed the picker. */
+        void rearm() {
+            disarmedReason = null;
+            startResult = AgentServices.tools().pickerStart();
+        }
+
+        /** The current {@code stoppedReason}, or {@code null} while armed. */
+        @Nullable
+        String stoppedReason() {
+            AgentResult status = AgentServices.tools().pickerStatus();
+            JsonObject data = status == null ? null : status.data();
+            return data == null ? null : text(data, "stoppedReason");
+        }
+
+        /**
+         * What ESC does while the picker is armed: inspect mode drops on the overlay without a
+         * selection. Driving the overlay directly keeps the scenario off the input queue's timing.
+         */
+        void disarmAsEscape() {
+            for (Scene scene : Scene.liveScenes()) {
+                DebugOverlay overlay = scene.debugOverlay();
+                if (overlay != null && overlay.inspectMode()) {
+                    overlay.setInspectMode(false);
+                }
+            }
+        }
+
+        /** Polls the picker until it reports the selection-less exit. */
+        boolean pollDisarmed() {
+            if (disarmedReason != null) return true;
+            AgentResult status = AgentServices.tools().pickerStatus();
+            JsonObject data = status == null ? null : status.data();
+            if (data == null) return false;
+            JsonElement active = data.get("active");
+            if (active != null && active.isJsonPrimitive() && active.getAsBoolean()) return false;
+            String reason = text(data, "stoppedReason");
+            if (reason == null) return false;
+            disarmedReason = reason;
+            return true;
         }
 
         /** Polls the picker, latching the first pick newer than the pre-arming baseline. */

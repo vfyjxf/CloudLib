@@ -88,3 +88,34 @@ explains the mechanism, 3-column table, 8169/8192 bytes, 0 CJK, all cross-links 
 - **Verification.** `cloudlib.agentExport` passes 10/10 checks over the loopback transport; the
   written PNG was pixel-probed to confirm the accent border, the dark digit ink and the badge
   side-shift on coincident boxes.
+
+## Addendum 2026-10-09 — the jvm namespace, NOT_FOUND, picker `stoppedReason`
+
+- **What changed.** `AgentHttpServer`'s hand-written dispatch switch is now a registered route
+  table keyed by `METHOD /path`, filled from namespace blocks (`registerUi/Picker/Uitest/Jvm`);
+  parameter parsing still happens on the handler thread (`Route.prepare`), so a bad parameter is a
+  400, not the 500 a client-thread throw would render. Unknown routes answer 404 with the new
+  `NOT_FOUND` code instead of 404+BAD_REQUEST. Three endpoints landed: `/jvm/threads[?stacks]`,
+  `/jvm/memory`, `/jvm/perf` over the MXBeans and `Thread.getAllStackTraces()`. The picker gained
+  `stoppedReason` (`picked`/`cancelled`/`scenes-gone`/`arm-failed`/`disarmed`); the tick watcher
+  now ends an arming whose overlay left inspect mode without selecting (ESC, click on empty space)
+  instead of staying armed forever. `AgentServers.start` clears the published state on restart and
+  deletes the discovery file on a failed bind; `AgentToolsBootstrap` stops the transport on
+  `GameShuttingDownEvent`. `childSegment` moved to `AgentRoutes` (public) and its copies in
+  `TreeSnapshotsImpl` and `AgentToolServiceImpl` were deleted.
+- **Anchors re-verified.** Every `File.java:line` in the topic was re-grepped after the edits:
+  `AgentToolServiceImpl.java:106,121,128,134,191,228,462,498,534,611,659,665,720,740,770,798`,
+  `AgentHttpServer.java:40,57,137,230,236,248,358,380`, `AgentErrors.java:12..30`,
+  `PickerServiceImpl.java:78,88,102,132,168,212,228,243,317,349,376`,
+  `AgentServers.java:64,97`, `AgentToolsBootstrap.java:36,44,61,68`, `AgentRoutes.java:24,33,62,122`.
+- **Coverage.** New scenario `cloudlib.agentHttpErrors` pins the status/code matrix (404 NOT_FOUND,
+  400 BAD_REQUEST ×3, 200 STALE_SCENE, 200 ROUTE_NOT_FOUND ×2, the `%XX`/`+` decoding contract on a
+  real `err+a` widget key, POST body rejection) plus the three `/jvm/*` happy paths — 19/19 checks.
+  `cloudlib.agentPicker` grew the wedge checks: `stoppedReason` `picked` → cleared on re-arm →
+  `disarmed` after a selection-less inspect-mode exit.
+- **Sharp edge recorded.** `/scenes` is the only call that refreshes the scene snapshot; a
+  scene-indexed route fired before it answers STALE_SCENE with "call /scenes again" even on a live
+  client. Documented in Contracts & pitfalls.
+- **Budget.** 8186/8192 bytes after swap-outs (the `jvm` row and the `stoppedReason`/refresh
+  bullets cost ~700 B; recovered by tightening the inspect/export/report rows, the example block
+  and the see-also list). `kb_check.py` PASS, 0 failures, 0 warnings.

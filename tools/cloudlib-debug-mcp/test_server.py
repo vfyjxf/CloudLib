@@ -5,16 +5,19 @@ Run either way:
     python3 tools/cloudlib-debug-mcp/test_server.py
     python3 -m unittest discover -s tools/cloudlib-debug-mcp
 
-The subprocess test exercises the real stdio protocol; the rest import server.py
-and monkeypatch _request (the one function that performs the HTTP GET) so no
+The subprocess tests exercise the real stdio protocol; the unit tests import server.py
+and monkeypatch _request (the HTTP GET) or _OPENER (the urllib opener) so no running
 client is needed.
 """
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 11
+EXPECTED_TOOL_COUNT = 14
 
 
 def _rpc_lines():
@@ -91,8 +94,55 @@ def _fake_export_envelope(base64_value="A" * 256):
     }
 
 
+class _FakeResponse:
+    status = 200
+
+    def __init__(self, body):
+        self._body = body
+
+    def getcode(self):
+        return self.status
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeOpener:
+    """Stands in for server._OPENER; either answers with a body or raises."""
+
+    def __init__(self, body=None, error=None):
+        self.body = body
+        self.error = error
+
+    def open(self, request, timeout=None):
+        if self.error is not None:
+            raise self.error
+        return _FakeResponse(self.body)
+
+
+HEALTH_OK = json.dumps({"schema": 1, "ok": True, "tick": 1, "data": {"gameState": "IN_GAME"}}).encode("utf-8")
+
+
+class _RecordingOpener:
+    """Answers every request with one body and keeps the URLs it was asked for."""
+
+    def __init__(self, body):
+        self.body = body
+        self.urls = []
+
+    def open(self, request, timeout=None):
+        self.urls.append(request.full_url)
+        return _FakeResponse(self.body)
+
+
 class ToolsListSubprocessTest(unittest.TestCase):
-    def test_lists_eleven_tools_including_export(self):
+    def test_lists_all_tools_including_export(self):
         proc = subprocess.run(
             [sys.executable, SERVER_PY],
             input=_rpc_lines(),
@@ -122,6 +172,38 @@ class ToolsListSubprocessTest(unittest.TestCase):
 
         tree = next(tool for tool in tools if tool["name"] == "cloudlib_ui_tree")
         self.assertIn("slim", tree["inputSchema"]["properties"])
+
+        screenshot = next(tool for tool in tools if tool["name"] == "cloudlib_ui_screenshot")
+        self.assertIn("scene", screenshot["inputSchema"]["properties"]["route"]["description"])
+
+        self.assertIn("cloudlib_jvm_threads", names)
+        self.assertIn("cloudlib_jvm_memory", names)
+        self.assertIn("cloudlib_jvm_perf", names)
+
+        threads = next(tool for tool in tools if tool["name"] == "cloudlib_jvm_threads")
+        self.assertEqual(threads["inputSchema"]["properties"]["stacks"]["default"], False)
+
+    def test_survives_ascii_stdio_encoding(self):
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "ascii"
+        env.pop("CLOUDLIB_DEBUG_URL", None)
+
+        proc = subprocess.run(
+            [sys.executable, SERVER_PY],
+            input=_rpc_lines(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "", "the adapter must keep stderr silent on a clean run")
+        responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        listing = next(message for message in responses if message.get("id") == 2)
+        tools = listing["result"]["tools"]
+        self.assertEqual(len(tools), EXPECTED_TOOL_COUNT)
+        self.assertIn("cloudlib_ui_export", [tool["name"] for tool in tools])
 
 
 class RequestCaptureMixin:
@@ -193,6 +275,187 @@ class UiTreeSlimTest(RequestCaptureMixin, unittest.TestCase):
         server._h_ui_tree({"scene": 0, "slim": False})
 
         self.assertIs(calls[0][2]["slim"], False)
+
+
+class JvmToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 5, "data": {}}
+
+    def test_threads_omits_stacks_by_default(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_jvm_threads({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/jvm/threads"))
+        # _request drops None values, so the default request carries no stacks param
+        # at all and the server's own default (false) applies.
+        self.assertIs(calls[0][2]["stacks"], None)
+
+    def test_threads_default_url_has_no_stacks_param(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            result = server._h_jvm_threads({})
+
+        self.assertFalse(result["isError"])
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/jvm/threads"])
+
+    def test_threads_passes_stacks_true(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_jvm_threads({"stacks": True})
+
+        self.assertEqual(calls[0][1], "/jvm/threads")
+        self.assertIs(calls[0][2]["stacks"], True)
+
+    def test_memory_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_jvm_memory({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/jvm/memory"))
+        self.assertEqual(calls[0][2], {})
+        self.assertFalse(result["isError"])
+
+    def test_perf_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_jvm_perf({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/jvm/perf"))
+        self.assertEqual(calls[0][2], {})
+        self.assertFalse(result["isError"])
+
+
+class StdioEncodingTest(unittest.TestCase):
+    def test_write_survives_unencodable_stdout(self):
+        ascii_stdout = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        stderr = io.StringIO()
+        with mock.patch.object(server.sys, "stdout", ascii_stdout), mock.patch.object(server.sys, "stderr", stderr):
+            server._handle_line(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            server._handle_line(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+
+        self.assertIn("could not write", stderr.getvalue())
+
+    def test_configure_stdio_reconfigures_streams_to_utf8(self):
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with mock.patch.object(server.sys, "stdout", stream), mock.patch.object(server.sys, "stdin", stream):
+            server._configure_stdio()
+            self.assertEqual(stream.encoding.lower(), "utf-8")
+            stream.write("café — ✓")
+            stream.flush()
+
+
+class DiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        server._discovered_base_url = None
+        self.addCleanup(setattr, server, "_discovered_base_url", None)
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmpdir = tmp.name
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.tmpdir)
+
+        env = mock.patch.dict(os.environ, {"CLOUDLIB_DEBUG_URL": "", "CLOUDLIB_DEBUG_INFO": ""}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+
+        quiet = mock.patch.object(server, "debug_log", lambda message: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def _write_info(self, port, pid, relative="build/cloudlib-agent/agent-server.json"):
+        path = os.path.join(self.tmpdir, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"port": port, "pid": pid}, handle)
+        return path
+
+    def test_discovers_port_when_health_answers(self):
+        self._write_info(8899, os.getpid())
+
+        with mock.patch.object(server, "_OPENER", _FakeOpener(body=HEALTH_OK)):
+            self.assertEqual(server.base_url(), "http://127.0.0.1:8899")
+
+    def test_also_finds_the_runs_agent_path(self):
+        self._write_info(8900, os.getpid(), relative="runs/agent/build/cloudlib-agent/agent-server.json")
+
+        with mock.patch.object(server, "_OPENER", _FakeOpener(body=HEALTH_OK)):
+            self.assertEqual(server.base_url(), "http://127.0.0.1:8900")
+
+    def test_falls_through_when_health_does_not_answer(self):
+        self._write_info(8899, os.getpid())
+
+        with mock.patch.object(server, "_OPENER", _FakeOpener(error=urllib.error.URLError("refused"))):
+            self.assertEqual(server.base_url(), server.DEFAULT_BASE_URL)
+
+    def test_dead_pid_is_ignored(self):
+        self._write_info(8899, 999999)
+
+        with mock.patch.object(server, "_pid_alive", return_value=False), mock.patch.object(
+            server, "_OPENER", _FakeOpener(body=HEALTH_OK)
+        ):
+            self.assertEqual(server.base_url(), server.DEFAULT_BASE_URL)
+
+    def test_info_env_var_points_at_the_file(self):
+        path = os.path.join(self.tmpdir, "elsewhere.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"port": 8901, "pid": os.getpid()}, handle)
+
+        with mock.patch.dict(os.environ, {"CLOUDLIB_DEBUG_INFO": path}), mock.patch.object(
+            server, "_OPENER", _FakeOpener(body=HEALTH_OK)
+        ):
+            self.assertEqual(server.base_url(), "http://127.0.0.1:8901")
+
+    def test_configured_url_wins_without_touching_the_network(self):
+        with mock.patch.dict(os.environ, {"CLOUDLIB_DEBUG_URL": "127.0.0.1:1234"}), mock.patch.object(
+            server, "_OPENER", _FakeOpener(error=AssertionError("discovery must not probe when the URL is set"))
+        ):
+            self.assertEqual(server.base_url(), "http://127.0.0.1:1234")
+
+
+class HttpErrorEnvelopeTest(unittest.TestCase):
+    def _raise(self, status, body):
+        error = urllib.error.HTTPError("http://127.0.0.1:8790/x", status, "error", {}, io.BytesIO(body))
+        patcher = mock.patch.object(server, "_OPENER", _FakeOpener(error=error))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_http_error_surfaces_the_envelope_code(self):
+        body = json.dumps(
+            {"schema": 1, "ok": False, "tick": 3, "error": {"code": "ROUTE_NOT_FOUND", "message": "no widget there"}}
+        ).encode("utf-8")
+        self._raise(404, body)
+
+        with mock.patch.dict(os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}):
+            with self.assertRaises(server.ToolError) as ctx:
+                server._request("GET", "/ui/inspect", query={"scene": 0, "route": "Nope#0"})
+
+        message = str(ctx.exception)
+        self.assertIn("[ROUTE_NOT_FOUND]", message)
+        self.assertIn("no widget there", message)
+
+    def test_http_error_without_an_envelope_keeps_the_body_snippet(self):
+        self._raise(500, b"<html>proxy boom</html>")
+
+        with mock.patch.dict(os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}):
+            with self.assertRaises(server.ToolError) as ctx:
+                server._request("GET", "/health")
+
+        message = str(ctx.exception)
+        self.assertIn("HTTP 500", message)
+        self.assertIn("proxy boom", message)
+
+
+class SchemaNitsTest(unittest.TestCase):
+    def test_unused_scene_schema_is_gone(self):
+        self.assertFalse(hasattr(server, "_SCHEMA_SCENE"))
+
+    def test_start_hint_describes_the_discovery_search(self):
+        self.assertIn("agent-server.json", server.START_HINT)
+        self.assertIn("CLOUDLIB_DEBUG_INFO", server.START_HINT)
 
 
 if __name__ == "__main__":

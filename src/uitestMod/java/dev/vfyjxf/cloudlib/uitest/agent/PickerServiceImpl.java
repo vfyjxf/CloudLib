@@ -58,6 +58,14 @@ import java.util.Set;
  * and picked from. The scene snapshot is taken before any overlay is opened, which also keeps the
  * DevTools scenes that opening just mounted out of the watch list.
  *
+ * <p><b>Why the arming ended.</b> {@code status()} always reports a {@code stoppedReason}: {@code null}
+ * while armed, {@code "picked"} after a pick, {@code "cancelled"} after {@link #cancel()},
+ * {@code "scenes-gone"} when every watched scene unmounted, {@code "arm-failed"} when arming threw,
+ * and {@code "disarmed"} when the user left inspect mode without picking — clicking empty space and
+ * pressing ESC both drop inspect mode inside the overlay
+ * ({@code DebugOverlayImpl.mouseClicked}/{@code keyPressed}), so the watcher has to notice the mode
+ * flip rather than wait for a selection that will never come.
+ *
  * <p>Every method runs on the Minecraft client thread; {@link #onTick()} is its tick pump.
  */
 public final class PickerServiceImpl implements PickerService {
@@ -77,6 +85,7 @@ public final class PickerServiceImpl implements PickerService {
     private final List<SkippedScene> skipped = new ArrayList<>();
     private final Deque<JsonObject> history = new ArrayDeque<>();
     private @Nullable JsonObject lastPick;
+    private @Nullable String stoppedReason;
 
     /**
      * The single instance the seams serve, which is the one {@link AgentServices} was handed by
@@ -91,6 +100,7 @@ public final class PickerServiceImpl implements PickerService {
 
     @Override
     public AgentResult start() {
+        stoppedReason = null;
         if (active) {
             restoreAll();
         }
@@ -129,6 +139,10 @@ public final class PickerServiceImpl implements PickerService {
             for (WatchedScene entry : armed) {
                 restore(entry);
             }
+            watched.clear();
+            skipped.clear();
+            active = false;
+            stoppedReason = "arm-failed";
             logger.warn("[agent] arming the picker failed: {}", e.toString());
             return AgentResult.error(AgentErrors.internal, "arming the picker failed: " + e);
         }
@@ -146,6 +160,7 @@ public final class PickerServiceImpl implements PickerService {
         watched.clear();
         skipped.clear();
         active = false;
+        stoppedReason = "cancelled";
         return status();
     }
 
@@ -153,6 +168,7 @@ public final class PickerServiceImpl implements PickerService {
     public AgentResult status() {
         JsonObject data = new JsonObject();
         data.addProperty("active", active);
+        data.addProperty("stoppedReason", stoppedReason);
         JsonArray watchedJson = new JsonArray();
         for (WatchedScene entry : watched) {
             watchedJson.add(sceneJson(entry.scene));
@@ -189,6 +205,7 @@ public final class PickerServiceImpl implements PickerService {
         watched.removeIf(entry -> !live.contains(entry.scene) || !entry.scene.root().lifecycle().mounted());
         if (watched.isEmpty()) {
             active = false;
+            stoppedReason = "scenes-gone";
             return;
         }
         for (WatchedScene entry : watched) {
@@ -201,7 +218,20 @@ public final class PickerServiceImpl implements PickerService {
             restoreAll();
             watched.clear();
             active = false;
+            stoppedReason = "picked";
             return;
+        }
+        // A selection-less exit from inspect mode — clicking empty space or pressing ESC — drops
+        // the mode inside the overlay without ever selecting, so the watcher ends the arming itself
+        // instead of staying active forever.
+        for (WatchedScene entry : watched) {
+            if (!entry.overlay.inspectMode()) {
+                restoreAll();
+                watched.clear();
+                active = false;
+                stoppedReason = "disarmed";
+                return;
+            }
         }
     }
 

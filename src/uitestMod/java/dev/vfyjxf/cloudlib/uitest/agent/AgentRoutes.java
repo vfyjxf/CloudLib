@@ -113,7 +113,13 @@ public final class AgentRoutes {
         return null;
     }
 
-    private static String childSegment(Widget child, int index, Map<String, Integer> occurrences) {
+    /**
+     * The segment {@code child} contributes under its parent: its key when it has one, its
+     * {@code Type#index} among its siblings otherwise, with a {@code ~n} counter for every repeat
+     * of the same base within one sibling list. {@code occurrences} carries the per-base counts and
+     * is mutated; a fresh sibling list starts with a fresh map.
+     */
+    public static String childSegment(Widget child, int index, Map<String, Integer> occurrences) {
         Object key = child.key();
         String base = key != null ? String.valueOf(key) : child.inspectionTypeName() + "#" + index;
         Integer seen = occurrences.merge(base, 1, Integer::sum);

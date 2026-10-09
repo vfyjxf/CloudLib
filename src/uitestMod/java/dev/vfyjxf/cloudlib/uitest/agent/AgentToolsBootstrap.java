@@ -6,6 +6,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,6 +48,19 @@ public final class AgentToolsBootstrap {
             AgentServers.start(requestedPort());
         } catch (RuntimeException e) {
             log.error("cloudlib-agent could not start on 127.0.0.1:{}", requestedPort(), e);
+        }
+    }
+
+    /**
+     * Stops the transport as the game closes, so the port is released and the discovery file does
+     * not outlive its process. NeoForge 21.1 has no {@code ClientStoppingEvent};
+     * {@link GameShuttingDownEvent} fires on the physical client with the GL context still up.
+     */
+    @SubscribeEvent
+    @SuppressWarnings("PMD.UnusedFormalParameter") // the bus signature requires the event parameter
+    public static void onGameShuttingDown(GameShuttingDownEvent event) {
+        if (AgentServers.isRunning()) {
+            AgentServers.stop();
         }
     }
 

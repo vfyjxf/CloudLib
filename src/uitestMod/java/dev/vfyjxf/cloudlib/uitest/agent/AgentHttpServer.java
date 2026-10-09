@@ -31,7 +31,8 @@ import java.util.concurrent.TimeoutException;
  * <p>Every route is a thin adapter over {@link AgentServices#tools()}. The handler thread parses the
  * request, hops onto the Minecraft client thread to run the service call, and renders the answer
  * into the shared envelope {@code {schema, ok, tick, data|error}}. A request that names no route
- * answers 404, one that omits a required parameter answers 400 with {@code BAD_REQUEST}, and any
+ * answers 404 with {@code NOT_FOUND}, one that omits a required parameter answers 400 with
+ * {@code BAD_REQUEST}, and any
  * other failure of the request itself answers 500 with {@code INTERNAL}; a service that reports a
  * domain failure (a stale scene, a route that resolves nowhere) still answers 200 with
  * {@code ok:false} and the service's own code.
@@ -143,81 +144,99 @@ public final class AgentHttpServer implements AgentTransport {
         }
     }
 
-    private Answer dispatch(String method, String path, Map<String, String> query, String body) {
-        AgentToolService tools = AgentServices.tools();
-        switch (method) {
-            case "GET" -> {
-                switch (path) {
-                    case "/health" -> {
-                        return hop(tools::health);
-                    }
-                    case "/scenes" -> {
-                        return hop(tools::scenes);
-                    }
-                    case "/ui/tree" -> {
-                        int scene = requireInt(query, "scene");
-                        Integer maxDepth = optionalInt(query, "maxDepth");
-                        String routePrefix = query.get("routePrefix");
-                        boolean slim = optionalBool(query, "slim", false);
-                        return hop(() -> tools.uiTree(scene, maxDepth, routePrefix, slim));
-                    }
-                    case "/ui/inspect" -> {
-                        int scene = requireInt(query, "scene");
-                        String route = requireString(query, "route");
-                        return hop(() -> tools.uiInspect(scene, route));
-                    }
-                    case "/ui/screenshot" -> {
-                        Integer scene = optionalInt(query, "scene");
-                        String route = query.get("route");
-                        Integer requestedPad = optionalInt(query, "pad");
-                        int pad = requestedPad != null ? requestedPad : defaultPad;
-                        String format = query.get("format");
-                        return hop(() -> tools.uiScreenshot(scene, route, pad, format));
-                    }
-                    case "/ui/export" -> {
-                        int scene = requireInt(query, "scene");
-                        boolean all = optionalBool(query, "all", false);
-                        Integer maxMarks = optionalInt(query, "maxMarks");
-                        String format = query.get("format");
-                        return hop(() -> tools.uiExport(scene, all, maxMarks, format));
-                    }
-                    case "/picker/status" -> {
-                        return hop(tools::pickerStatus);
-                    }
-                    case "/uitest/report" -> {
-                        return hop(tools::uitestReport);
-                    }
-                    default -> {
-                        // fall through to the 404 below
-                    }
-                }
-            }
-            case "POST" -> {
-                switch (path) {
-                    case "/picker/start" -> {
-                        return hop(tools::pickerStart);
-                    }
-                    case "/picker/cancel" -> {
-                        return hop(tools::pickerCancel);
-                    }
-                    case "/uitest/run" -> {
-                        String selection = requireSelection(body);
-                        return hop(() -> tools.uitestRun(selection));
-                    }
-                    default -> {
-                        // fall through to the 404 below
-                    }
-                }
-            }
-            default -> {
-                // fall through to the 404 below
-            }
+    /**
+     * One route: parses the request's parameters on the handler thread, then defers the service
+     * call itself. A malformed parameter fails in {@link #prepare} with a {@link BadRequest}, so
+     * the caller still gets a 400 rather than the 500 a client-thread failure would render as.
+     */
+    @FunctionalInterface
+    private interface Route {
+        ServiceCall prepare(Map<String, String> query, String body);
+    }
+
+    /** Every endpoint, keyed by {@code "METHOD /path"} and registered in namespace blocks. */
+    private static final Map<String, Route> routes = new LinkedHashMap<>();
+
+    static {
+        registerUi();
+        registerPicker();
+        registerUitest();
+        registerJvm();
+    }
+
+    private static void route(String method, String path, Route route) {
+        routes.put(method + " " + path, route);
+    }
+
+    // region route namespaces
+
+    private static void registerUi() {
+        route("GET", "/health", (query, body) -> AgentServices.tools()::health);
+        route("GET", "/scenes", (query, body) -> AgentServices.tools()::scenes);
+        route("GET", "/ui/tree", (query, body) -> {
+            int scene = requireInt(query, "scene");
+            Integer maxDepth = optionalInt(query, "maxDepth");
+            String routePrefix = query.get("routePrefix");
+            boolean slim = optionalBool(query, "slim", false);
+            return () -> AgentServices.tools().uiTree(scene, maxDepth, routePrefix, slim);
+        });
+        route("GET", "/ui/inspect", (query, body) -> {
+            int scene = requireInt(query, "scene");
+            String widgetRoute = requireString(query, "route");
+            return () -> AgentServices.tools().uiInspect(scene, widgetRoute);
+        });
+        route("GET", "/ui/screenshot", (query, body) -> {
+            Integer scene = optionalInt(query, "scene");
+            String widgetRoute = query.get("route");
+            Integer requestedPad = optionalInt(query, "pad");
+            int pad = requestedPad != null ? requestedPad : defaultPad;
+            String format = query.get("format");
+            return () -> AgentServices.tools().uiScreenshot(scene, widgetRoute, pad, format);
+        });
+        route("GET", "/ui/export", (query, body) -> {
+            int scene = requireInt(query, "scene");
+            boolean all = optionalBool(query, "all", false);
+            Integer maxMarks = optionalInt(query, "maxMarks");
+            String format = query.get("format");
+            return () -> AgentServices.tools().uiExport(scene, all, maxMarks, format);
+        });
+    }
+
+    private static void registerPicker() {
+        route("GET", "/picker/status", (query, body) -> AgentServices.tools()::pickerStatus);
+        route("POST", "/picker/start", (query, body) -> AgentServices.tools()::pickerStart);
+        route("POST", "/picker/cancel", (query, body) -> AgentServices.tools()::pickerCancel);
+    }
+
+    private static void registerUitest() {
+        route("GET", "/uitest/report", (query, body) -> AgentServices.tools()::uitestReport);
+        route("POST", "/uitest/run", (query, body) -> {
+            String selection = requireSelection(body);
+            return () -> AgentServices.tools().uitestRun(selection);
+        });
+    }
+
+    private static void registerJvm() {
+        route("GET", "/jvm/threads", (query, body) -> {
+            boolean stacks = optionalBool(query, "stacks", false);
+            return () -> AgentServices.tools().jvmThreads(stacks);
+        });
+        route("GET", "/jvm/memory", (query, body) -> AgentServices.tools()::jvmMemory);
+        route("GET", "/jvm/perf", (query, body) -> AgentServices.tools()::jvmPerf);
+    }
+
+    // endregion
+
+    private static Answer dispatch(String method, String path, Map<String, String> query, String body) {
+        Route route = routes.get(method + " " + path);
+        if (route == null) {
+            return new Answer(
+                404,
+                -1,
+                AgentResult.error(AgentErrors.notFound, "no such endpoint: " + method + " " + path)
+            );
         }
-        return new Answer(
-            404,
-            -1,
-            AgentResult.error(AgentErrors.badRequest, "no such endpoint: " + method + " " + path)
-        );
+        return hop(route.prepare(query, body));
     }
 
     /**
@@ -226,7 +245,7 @@ public final class AgentHttpServer implements AgentTransport {
      * game time when a world is loaded and {@code -1} otherwise (including while the client is not
      * up at all).
      */
-    private Answer hop(ServiceCall call) {
+    private static Answer hop(ServiceCall call) {
         Minecraft client = Minecraft.getInstance();
         if (client == null) {
             return new Answer(

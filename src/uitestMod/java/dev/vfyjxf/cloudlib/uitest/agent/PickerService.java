@@ -15,6 +15,11 @@ public interface PickerService {
     /** Disarms the picker everywhere, keeping the pick history. */
     AgentResult cancel();
 
-    /** Whether the picker is armed, the watched/skipped scenes, and the pick history. */
+    /**
+     * Whether the picker is armed, the watched/skipped scenes, and the pick history. The
+     * {@code stoppedReason} says why an inactive picker stopped — {@code "picked"},
+     * {@code "cancelled"}, {@code "scenes-gone"}, {@code "arm-failed"} or {@code "disarmed"} — and
+     * is {@code null} while armed.
+     */
     AgentResult status();
 }

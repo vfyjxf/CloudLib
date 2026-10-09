@@ -2,39 +2,42 @@
 """CloudLib debug MCP adapter (stdio transport).
 
 A dependency-free Model Context Protocol server that exposes the CloudLib in-game
-debug HTTP API (see the "HTTP API v1" frozen contract, plan section 4) as MCP
-tools.  Every tool is a thin proxy: it maps its MCP arguments onto the matching
-HTTP request, calls the dev-only agent server that runs inside the Minecraft
-client, and hands the JSON envelope back to the MCP host.
+debug HTTP API as MCP tools.  The endpoint contract lives in
+docs/kb-uitest/08-agent-debug-tools.md and README.md beside this file.  Every tool
+is a thin proxy: it maps its MCP arguments onto the matching HTTP request, calls
+the dev-only agent server that runs inside the Minecraft client, and hands the
+JSON envelope back to the MCP host.
 
 Transport: line-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio).  Nothing is
 ever written to stdout except protocol messages; diagnostics go to stderr.
 
 Configuration (environment):
   CLOUDLIB_DEBUG_URL        base URL of the agent server, default http://127.0.0.1:8790
+  CLOUDLIB_DEBUG_INFO       path to the discovery file, overriding the CWD search
   CLOUDLIB_DEBUG_TIMEOUT    per-request timeout in seconds, default 15
   CLOUDLIB_DEBUG_MAX_CHARS  soft cap for a single tool text block, default 500000
   CLOUDLIB_DEBUG_MCP_DEBUG  set to 1 to log every request/response to stderr
 
 ---------------------------------------------------------------------------
-Extending: adding jvm.* / world.* subtools
+Extending: adding world.* subtools
 ---------------------------------------------------------------------------
-Tools live in TOOL_GROUPS below, grouped by HTTP namespace.  Adding a future
-subsystem is meant to be mechanical:
+Tools live in TOOL_GROUPS below, grouped by HTTP namespace (core, ui, picker,
+uitest, jvm).  Adding a future subsystem is meant to be mechanical:
 
-  1. Add a group key ("jvm" or "world") to TOOL_GROUPS.
+  1. Add a group key ("world") to TOOL_GROUPS.
   2. For each new tool append a 4-tuple
      (name, description, input_schema, handler) with the "cloudlib_" prefix,
-     e.g. ("cloudlib_jvm_threads", "Dump live JVM threads.", _SCHEMA_JVM_THREADS,
-     _h_jvm_threads).
+     e.g. ("cloudlib_world_blocks", "Dump loaded chunks.", _SCHEMA_WORLD_BLOCKS,
+     _h_world_blocks).
   3. Write the handler as a one-liner over _proxy(), e.g.
-     def _h_jvm_threads(args):
-         return _proxy("GET", "/jvm/threads", query={"dump": args.get("dump")})
+     def _h_world_blocks(args):
+         return _proxy("GET", "/world/blocks", query={"dump": args.get("dump")})
 
      Use _proxy for the normal path (it already maps transport failures,
      non-200 statuses and ok=false envelopes onto MCP tool errors).  Only reach
      for _request()/_ok()/_err() directly when a tool needs a custom result
-     shape (see _h_ui_screenshot, which also emits an MCP image block).
+     shape (see _h_ui_screenshot and _h_ui_export, which also emit MCP image
+     blocks).
 
 Nothing else changes: TOOLS/TOOL_INDEX are derived from TOOL_GROUPS at import
 time, so tools/list and tools/call pick the new entries up automatically.
@@ -73,18 +76,32 @@ SERVER_INSTRUCTIONS = (
     "the client is up, cloudlib_scenes for a scene index, cloudlib_ui_tree for the whole widget "
     "tree, cloudlib_ui_inspect for one element, cloudlib_ui_screenshot for pixels, "
     "cloudlib_ui_export for a badge-annotated frame when you need to find a widget visually, then "
-    "the cloudlib_pick_* trio to let a human click the element they mean."
+    "the cloudlib_pick_* trio to let a human click the element they mean. When the client looks "
+    "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing instead."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
+
+# The agent server writes its port/pid to this file, relative to the client's
+# working directory. The adapter looks for it when CLOUDLIB_DEBUG_URL is unset.
+DISCOVERY_FILENAME = "agent-server.json"
+DISCOVERY_CANDIDATES = (
+    os.path.join("build", "cloudlib-agent", DISCOVERY_FILENAME),
+    os.path.join("runs", "agent", "build", "cloudlib-agent", DISCOVERY_FILENAME),
+)
+# Discovery health probes must be snappy: a dead/stale port must not stall startup.
+DISCOVERY_PROBE_TIMEOUT_S = 2.0
 
 START_HINT = (
     "Hint: start the game client with the dev-only agent server enabled first — "
     "`./gradlew runAgentClient` in CloudLib-Agent (optionally `-PclAgentPort=<port>`), or "
     "`/cloudlib agent server start` in any dev client — then retry. The server binds 127.0.0.1 "
-    "only and usually listens on 127.0.0.1:8790. If it picked another port, read "
-    "runs/agent/build/cloudlib-agent/agent-server.json under the CloudLib-Agent repo "
-    "(the file sits next to the client's working directory) and point CLOUDLIB_DEBUG_URL at it."
+    "only and usually listens on 127.0.0.1:8790. With CLOUDLIB_DEBUG_URL unset the adapter also "
+    "looks for the discovery file build/cloudlib-agent/agent-server.json (and "
+    "runs/agent/build/cloudlib-agent/agent-server.json) under the current directory — the file "
+    "sits next to the client's working directory — and adopts that port when a health probe "
+    "answers. Otherwise point CLOUDLIB_DEBUG_URL at the port, or set CLOUDLIB_DEBUG_INFO to the "
+    "file's path."
 )
 
 
@@ -106,10 +123,113 @@ def _env(name):
 
 
 def base_url():
-    url = _env("CLOUDLIB_DEBUG_URL") or DEFAULT_BASE_URL
-    if "://" not in url:
-        url = "http://" + url
-    return url.rstrip("/")
+    """Base URL of the agent server.
+
+    CLOUDLIB_DEBUG_URL wins. Without it the adapter tries to discover the port
+    from the in-game discovery file (see _discover_base_url), remembering a hit;
+    a miss falls back to DEFAULT_BASE_URL so the caller gets the usual START_HINT
+    error, and discovery is retried on the next call (the client may start later).
+    """
+    configured = _env("CLOUDLIB_DEBUG_URL")
+    if configured:
+        if "://" not in configured:
+            configured = "http://" + configured
+        return configured.rstrip("/")
+
+    global _discovered_base_url
+    if _discovered_base_url:
+        return _discovered_base_url
+    found = _discover_base_url()
+    if found:
+        _discovered_base_url = found
+        return found
+    return DEFAULT_BASE_URL
+
+
+# Set once to a discovered URL; never cached while discovery is failing so a
+# client that comes up later is still picked up.
+_discovered_base_url = None
+
+
+def _info_path():
+    """Locate the agent discovery file, or None."""
+    explicit = _env("CLOUDLIB_DEBUG_INFO")
+    if explicit:
+        return explicit if os.path.isfile(explicit) else None
+    for relative in DISCOVERY_CANDIDATES:
+        candidate = os.path.abspath(relative)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _read_info(path):
+    """Decode {port, pid} from the discovery file, or None if it is unusable."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError) as exc:
+        debug_log("ignoring unreadable discovery file %s (%s)" % (path, exc))
+        return None
+    if not isinstance(payload, dict):
+        return None
+    port = payload.get("port")
+    pid = payload.get("pid")
+    if not isinstance(port, int) or isinstance(port, bool) or not (0 < port < 65536):
+        return None
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        pid = None
+    return port, pid
+
+
+def _pid_alive(pid):
+    """True/False for a live/dead pid, None when the platform cannot tell."""
+    if not isinstance(pid, int) or pid <= 0 or not hasattr(os, "kill"):
+        return None
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    except Exception:
+        return None
+    return True
+
+
+def _probe_health(base):
+    """A short GET /health; True only on an ok envelope. Never raises."""
+    request = urllib.request.Request(base + "/health", headers={"Accept": "application/json"})
+    try:
+        with _OPENER.open(request, timeout=DISCOVERY_PROBE_TIMEOUT_S) as response:
+            raw = response.read()
+    except Exception:
+        return False
+    try:
+        payload = json.loads(_decode(raw))
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and payload.get("ok") is not False
+
+
+def _discover_base_url():
+    """Best-effort base URL from the client's discovery file, or None."""
+    path = _info_path()
+    if path is None:
+        return None
+    info = _read_info(path)
+    if info is None:
+        return None
+    port, pid = info
+    if _pid_alive(pid) is False:
+        debug_log("ignoring discovery file %s: pid %s is gone" % (path, pid))
+        return None
+    base = "http://127.0.0.1:%d" % port
+    if not _probe_health(base):
+        debug_log("discovery file %s names port %d but /health did not answer" % (path, port))
+        return None
+    debug_log("discovered the agent server at %s (from %s)" % (base, path))
+    return base
 
 
 def timeout_s():
@@ -141,6 +261,40 @@ def debug_enabled():
 def log(message):
     sys.stderr.write("[%s] %s\n" % (SERVER_NAME, message))
     sys.stderr.flush()
+
+
+def debug_log(message):
+    """Diagnostics that must not dirty stderr on a normal run.
+
+    Port-discovery decisions are only interesting while debugging the adapter;
+    the caller still learns about a failure from the tool error it raises.
+    """
+    if debug_enabled():
+        log(message)
+
+
+def _reconfigure_stream(stream, encoding="utf-8", errors="replace"):
+    """Best-effort switch of a text stream to a UTF-8 codec.
+
+    MCP payloads are UTF-8 and tool results routinely carry non-ASCII (widget
+    keys, class names, em dashes in messages). A host that launched us with a
+    non-UTF-8 stdio encoding — PYTHONIOENCODING=ascii on a C locale, say — would
+    otherwise crash on the first such reply. reconfigure() exists on TextIOWrapper
+    (3.7+); anything without it is left alone.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(encoding=encoding, errors=errors)
+    except (ValueError, OSError) as exc:
+        log("could not reconfigure a stdio stream to %s (%r)" % (encoding, exc))
+
+
+def _configure_stdio():
+    """Put stdin/stdout on UTF-8 before the read loop starts."""
+    _reconfigure_stream(sys.stdout)
+    _reconfigure_stream(sys.stdin)
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +338,47 @@ def _unreachable_text(base, reason):
     )
 
 
+def _try_json(text):
+    """Parse text as JSON, returning None when it is empty or not JSON."""
+    try:
+        return json.loads(text) if text.strip() else None
+    except ValueError:
+        return None
+
+
+def _envelope_error(payload):
+    """Extract (code, message) from an ok=false envelope, or None."""
+    if not isinstance(payload, dict) or payload.get("ok") is not False:
+        return None
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return (error.get("code") or "UNKNOWN", error.get("message") or "no message")
+    return ("UNKNOWN", str(error) if error is not None else "server reported ok=false")
+
+
+def _http_error_message(status, method, url, body):
+    """ToolError text for a non-200 response, preferring the envelope's error."""
+    envelope = _envelope_error(_try_json(body))
+    if envelope is not None:
+        head = "HTTP %s from %s %s: [%s] %s" % (status, method, url, envelope[0], envelope[1])
+    else:
+        detail = _snippet(body)
+        head = "HTTP %s from %s %s%s" % (
+            status,
+            method,
+            url,
+            (" (body: %s)" % detail) if detail else "",
+        )
+    return (
+        head + "\n\n"
+        "Something answered on that port but the request did not succeed, so this is an "
+        "HTTP-level failure rather than a dead client. Check the path and parameters "
+        "against the HTTP contract, and the client log for a stack trace. A 502/503/504 in "
+        "particular also happens when the port is stale and another local service is "
+        "answering instead: re-read runs/agent/build/cloudlib-agent/agent-server.json."
+    )
+
+
 def _request(method, path, query=None, body=None):
     """Perform one call against the agent server and return the decoded JSON.
 
@@ -212,21 +407,7 @@ def _request(method, path, query=None, body=None):
             status = getattr(response, "status", None) or response.getcode()
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = _snippet(_decode(exc.read()))
-        raise ToolError(
-            "HTTP %s from %s %s%s\n\n%s"
-            % (
-                exc.code,
-                method,
-                url,
-                (" (body: %s)" % detail) if detail else "",
-                "Something answered on that port but the request did not succeed, so this is an "
-                "HTTP-level failure rather than a dead client. Check the path and parameters "
-                "against the HTTP contract, and the client log for a stack trace. A 502/503/504 in "
-                "particular also happens when the port is stale and another local service is "
-                "answering instead: re-read runs/agent/build/cloudlib-agent/agent-server.json.",
-            )
-        )
+        raise ToolError(_http_error_message(exc.code, method, url, _decode(exc.read())))
     except urllib.error.URLError as exc:
         raise ToolError(_unreachable_text(base, exc.reason))
     except (TimeoutError, socket.timeout):
@@ -251,10 +432,7 @@ def _request(method, path, query=None, body=None):
         log("<-- %s %s" % (status, _snippet(text, 200)))
 
     if status != 200:
-        raise ToolError(
-            "HTTP %s from %s %s (body: %s)"
-            % (status, method, url, _snippet(text) or "<empty>")
-        )
+        raise ToolError(_http_error_message(status, method, url, text))
 
     try:
         payload = json.loads(text) if text.strip() else {}
@@ -264,14 +442,9 @@ def _request(method, path, query=None, body=None):
             % (method, url, exc, _snippet(text))
         )
 
-    if isinstance(payload, dict) and payload.get("ok") is False:
-        error = payload.get("error")
-        if isinstance(error, dict):
-            code = error.get("code") or "UNKNOWN"
-            message = error.get("message") or "no message"
-        else:
-            code = "UNKNOWN"
-            message = str(error) if error is not None else "server reported ok=false"
+    envelope = _envelope_error(payload)
+    if envelope is not None:
+        code, message = envelope
         raise ToolError(
             "the agent server rejected the request: [%s] %s\n\n"
             "This came from the game-side tool service (the HTTP call itself succeeded), so the "
@@ -451,27 +624,39 @@ def _h_uitest_report(args):
     return _proxy("GET", "/uitest/report")
 
 
+def _h_jvm_threads(args):
+    return _proxy("GET", "/jvm/threads", query={"stacks": args.get("stacks")})
+
+
+def _h_jvm_memory(args):
+    return _proxy("GET", "/jvm/memory")
+
+
+def _h_jvm_perf(args):
+    return _proxy("GET", "/jvm/perf")
+
+
 # ---------------------------------------------------------------------------
 # tool registry
 # ---------------------------------------------------------------------------
 #
-# Grouped by HTTP namespace so future `jvm` / `world` subsystems drop in beside
-# the existing groups (see the module docstring).  Each entry is the 4-tuple
+# Grouped by HTTP namespace, so a future `world` subsystem drops in beside the
+# existing groups (see the module docstring).  Each entry is the 4-tuple
 # (name, description, input_schema, handler); TOOLS is the flat list that
 # tools/list serves, TOOL_INDEX the lookup used by tools/call.
 
 _SCHEMA_EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 
-_SCHEMA_SCENE = {
+_SCHEMA_JVM_THREADS = {
     "type": "object",
     "properties": {
-        "scene": {
-            "type": "integer",
-            "description": "Scene index from cloudlib_scenes (sceneRef). Capture it right "
-            "before use: a scene that went away answers STALE_SCENE and must be re-fetched.",
+        "stacks": {
+            "type": "boolean",
+            "default": False,
+            "description": "Also return each thread's full stackTrace. The client runs hundreds of "
+            "threads and the frames dominate the response, so leave it false unless you need them.",
         },
     },
-    "required": ["scene"],
     "additionalProperties": False,
 }
 
@@ -519,7 +704,8 @@ _SCHEMA_UI_SCREENSHOT = {
         "scene": {"type": "integer", "description": "Scene index from cloudlib_scenes. Omit for the whole frame."},
         "route": {
             "type": "string",
-            "description": "Crop to this element's absolute bounds. Omit for the whole frame.",
+            "description": "Crop to this element's absolute bounds. Requires scene; omit both for the "
+            "whole frame.",
         },
         "pad": {"type": "integer", "minimum": 0, "description": "Extra pixels around the cropped element (default 8)."},
         "format": {
@@ -664,6 +850,35 @@ TOOL_GROUPS = {
             _h_uitest_report,
         ),
     ],
+    "jvm": [
+        (
+            "cloudlib_jvm_threads",
+            "Dump the live JVM threads: the counts (threadCount, daemonCount, peakThreadCount), the "
+            "deadlocked thread ids, and one entry per thread with id, name, state, daemon, priority "
+            "and clientThread (true for the render/client thread). Pass stacks=true to add each "
+            "thread's full stackTrace — the client has hundreds of threads, so that response can be "
+            "very large and is worth it only when you are hunting a stall or a stuck client thread.",
+            _SCHEMA_JVM_THREADS,
+            _h_jvm_threads,
+        ),
+        (
+            "cloudlib_jvm_memory",
+            "JVM memory: heap and nonHeap usage (init/used/committed/max), every memory pool with its "
+            "usage, the garbage collectors (name, collectionCount, collectionTimeMs), the class-loading "
+            "totals (loadedClassCount, totalLoadedClassCount, unloadedClassCount) and jvmUptimeMs. Use "
+            "it to tell GC pressure and heap exhaustion apart from a stalled client.",
+            _SCHEMA_EMPTY,
+            _h_jvm_memory,
+        ),
+        (
+            "cloudlib_jvm_perf",
+            "Frame-level health of the client: fps, paused, gameState, currentScreen and the level's "
+            "gameTime (its tick counter, -1 with no world loaded). Call it when the UI looks frozen to "
+            "see whether the client is actually ticking.",
+            _SCHEMA_EMPTY,
+            _h_jvm_perf,
+        ),
+    ],
 }
 
 TOOLS = [tool for group in TOOL_GROUPS.values() for tool in group]
@@ -747,8 +962,14 @@ def _handle_request(message):
 
 
 def _write(message):
-    sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    # A failure here (e.g. a stream that still cannot encode the payload) must
+    # never take the read loop down with it: a dropped reply costs one tool call,
+    # a dead loop costs the whole session.
+    try:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except Exception as exc:
+        log("could not write a protocol message (%r); continuing" % exc)
 
 
 def _handle_line(line):
@@ -792,6 +1013,7 @@ def _handle_line(line):
 
 
 def main():
+    _configure_stdio()
     if debug_enabled():
         log("starting %s %s (base=%s, timeout=%ss)" % (SERVER_NAME, SERVER_VERSION, base_url(), timeout_s()))
     while True:

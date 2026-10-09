@@ -25,6 +25,15 @@ import net.minecraft.client.gui.screens.Screen;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.lang.management.ClassLoadingMXBean;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryMXBean;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
+import java.lang.management.MemoryUsage;
+import java.lang.management.RuntimeMXBean;
+import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -441,6 +450,124 @@ public final class AgentToolServiceImpl implements AgentToolService {
         return AgentServices.uitest().report();
     }
 
+    // region jvm diagnostics
+
+    /**
+     * Every live thread with its state, daemon flag and priority, plus the MXBean counts and any
+     * deadlocks. {@code Thread.getAllStackTraces()} is the one snapshot that carries both the state
+     * and the daemon flag, so it is the source; the client thread is flagged by its well-known name
+     * so an agent can spot it without a name filter.
+     */
+    @Override
+    public AgentResult jvmThreads(boolean includeStacks) {
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        JsonObject data = new JsonObject();
+        data.addProperty("threadCount", threads.getThreadCount());
+        data.addProperty("daemonCount", threads.getDaemonThreadCount());
+        data.addProperty("peakThreadCount", threads.getPeakThreadCount());
+        data.add("deadlockedThreadIds", idArray(threads.findDeadlockedThreads()));
+        data.add("monitorDeadlockedThreadIds", idArray(threads.findMonitorDeadlockedThreads()));
+        JsonArray list = new JsonArray();
+        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+            Thread thread = entry.getKey();
+            JsonObject json = new JsonObject();
+            json.addProperty("id", thread.threadId());
+            json.addProperty("name", thread.getName());
+            json.addProperty("state", thread.getState().name());
+            json.addProperty("daemon", thread.isDaemon());
+            json.addProperty("priority", thread.getPriority());
+            json.addProperty("clientThread", "Render thread".equals(thread.getName()));
+            if (includeStacks) {
+                StringBuilder stack = new StringBuilder();
+                for (StackTraceElement element : entry.getValue()) {
+                    if (stack.length() > 0) {
+                        stack.append('\n');
+                    }
+                    stack.append("  at ").append(element);
+                }
+                json.addProperty("stackTrace", stack.toString());
+            }
+            list.add(json);
+        }
+        data.add("threads", list);
+        return AgentResult.ok(data);
+    }
+
+    /** Heap and non-heap usage, every memory pool, the GC counters and the class-loading totals. */
+    @Override
+    public AgentResult jvmMemory() {
+        MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
+        JsonObject data = new JsonObject();
+        data.add("heap", usageJson(memory.getHeapMemoryUsage()));
+        data.add("nonHeap", usageJson(memory.getNonHeapMemoryUsage()));
+        JsonArray pools = new JsonArray();
+        for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+            JsonObject json = new JsonObject();
+            json.addProperty("name", pool.getName());
+            json.addProperty("type", pool.getType() == MemoryType.HEAP ? "heap" : "non-heap");
+            json.add("usage", usageJson(pool.getUsage()));
+            pools.add(json);
+        }
+        data.add("pools", pools);
+        JsonArray collectors = new JsonArray();
+        for (GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
+            JsonObject json = new JsonObject();
+            json.addProperty("name", collector.getName());
+            json.addProperty("collectionCount", collector.getCollectionCount());
+            json.addProperty("collectionTimeMs", collector.getCollectionTime());
+            collectors.add(json);
+        }
+        data.add("gc", collectors);
+        ClassLoadingMXBean classes = ManagementFactory.getClassLoadingMXBean();
+        JsonObject classJson = new JsonObject();
+        classJson.addProperty("loadedClassCount", classes.getLoadedClassCount());
+        classJson.addProperty("totalLoadedClassCount", classes.getTotalLoadedClassCount());
+        classJson.addProperty("unloadedClassCount", classes.getUnloadedClassCount());
+        data.add("classes", classJson);
+        RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
+        data.addProperty("jvmUptimeMs", runtime.getUptime());
+        return AgentResult.ok(data);
+    }
+
+    /** Frame-level health: fps, pause state, game state, the current screen and the level's tick. */
+    @Override
+    public AgentResult jvmPerf() {
+        Minecraft minecraft = client.get();
+        JsonObject data = new JsonObject();
+        data.addProperty("fps", minecraft == null ? 0 : minecraft.getFps());
+        data.addProperty("paused", minecraft != null && minecraft.isPaused());
+        data.addProperty("gameState", gameState(minecraft));
+        data.addProperty("currentScreen", currentScreenClass(minecraft));
+        data.addProperty(
+            "gameTime",
+            minecraft == null || minecraft.level == null ? -1L : minecraft.level.getGameTime()
+        );
+        return AgentResult.ok(data);
+    }
+
+    private static JsonArray idArray(long @Nullable [] ids) {
+        JsonArray array = new JsonArray();
+        if (ids != null) {
+            for (long id : ids) {
+                array.add(id);
+            }
+        }
+        return array;
+    }
+
+    private static JsonObject usageJson(@Nullable MemoryUsage usage) {
+        JsonObject json = new JsonObject();
+        if (usage != null) {
+            json.addProperty("init", usage.getInit());
+            json.addProperty("used", usage.getUsed());
+            json.addProperty("committed", usage.getCommitted());
+            json.addProperty("max", usage.getMax());
+        }
+        return json;
+    }
+
+    // endregion
+
     // region scene snapshot
 
     private Snapshot refresh() {
@@ -542,19 +669,17 @@ public final class AgentToolServiceImpl implements AgentToolService {
             for (int index = 0; index < children.size(); index++) {
                 Widget child = children.get(index);
                 childArray.add(
-                    nodeJson(child, route + "/" + childSegment(child, index, occurrences), depth + 1, maxDepth)
+                    nodeJson(
+                        child,
+                        route + "/" + AgentRoutes.childSegment(child, index, occurrences),
+                        depth + 1,
+                        maxDepth
+                    )
                 );
             }
             node.add("children", childArray);
         }
         return node;
-    }
-
-    private static String childSegment(Widget child, int index, Map<String, Integer> occurrences) {
-        Object key = child.key();
-        String base = key != null ? String.valueOf(key) : child.inspectionTypeName() + "#" + index;
-        Integer seen = occurrences.merge(base, 1, Integer::sum);
-        return seen == 1 ? base : base + "~" + (seen - 1);
     }
 
     private static JsonElement keyJson(@Nullable Object key) {

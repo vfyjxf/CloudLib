@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the eleven `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the fourteen `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -109,7 +109,7 @@ the repo (`.vscode/` is gitignored here):
 
 ## Tools
 
-Each tool takes a JSON object of arguments (three of them required — see the table) that is mapped
+Each tool takes a JSON object of arguments (some are required — see the table) that is mapped
 straight onto query parameters (GET) or a JSON body (POST). Every result is the raw HTTP envelope
 (`{schema, ok, tick, data}`) pretty-printed as text.
 
@@ -126,6 +126,17 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_pick_cancel` | `POST /picker/cancel` | — |
 | `cloudlib_uitest_run` | `POST /uitest/run` | `selection` (required) |
 | `cloudlib_uitest_report` | `GET /uitest/report` | — |
+| `cloudlib_jvm_threads` | `GET /jvm/threads` | `stacks` (default `false`) |
+| `cloudlib_jvm_memory` | `GET /jvm/memory` | — |
+| `cloudlib_jvm_perf` | `GET /jvm/perf` | — |
+
+`cloudlib_jvm_threads` lists the live threads (counts, deadlocked ids, and per-thread
+`id`/`name`/`state`/`daemon`/`priority`/`clientThread`); `stacks=true` adds each thread's full
+`stackTrace` and can return a very large payload, so use it only when you need the frames.
+`cloudlib_jvm_memory` returns heap/non-heap usage, every memory pool, the GC counters, class-loading
+totals and `jvmUptimeMs`. `cloudlib_jvm_perf` returns frame-level health (`fps`, `paused`,
+`gameState`, `currentScreen`, `gameTime`) — reach for the `cloudlib_jvm_*` trio when the UI looks
+frozen and you need to tell a stalled client thread from GC pressure.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
@@ -252,6 +263,15 @@ curl -s -X POST "$BASE/uitest/run" -H 'Content-Type: application/json' \
 curl -s "$BASE/uitest/report" | python3 -m json.tool     # totals + per-scenario status + file path
 ```
 
+**JVM health** — threads, memory and frame timing
+
+```bash
+curl -sG "$BASE/jvm/threads" | python3 -m json.tool
+curl -sG "$BASE/jvm/threads" -d stacks=true -o threads.json   # full stack traces; very large
+curl -sG "$BASE/jvm/memory" | python3 -m json.tool
+curl -sG "$BASE/jvm/perf" | python3 -m json.tool
+```
+
 **Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):
 
 ```bash
@@ -262,6 +282,10 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cloudlib_health","arguments":{}}}' \
   | python3 CloudLib-Agent/tools/cloudlib-debug-mcp/server.py
 ```
+
+A clean run prints the tool list and the `cloudlib_health` reply on stdout and nothing at all on
+stderr (run it from the repo root or from `CloudLib-Agent`; with no client up, `cloudlib_health`
+comes back as an `isError` reply naming the discovery file — that is expected, not a crash).
 
 ## Port discovery
 
@@ -285,8 +309,16 @@ The file is a small JSON object:
 { "port": 8790, "pid": 12345 }
 ```
 
-If you started the client with `cloudlib.agent.port=0` (an ephemeral port) or 8790 was already
-taken, read the port from that file and export it before launching the MCP host:
+When `CLOUDLIB_DEBUG_URL` is **unset**, the adapter looks for that file itself before giving up: it
+checks `build/cloudlib-agent/agent-server.json` and `runs/agent/build/cloudlib-agent/agent-server.json`
+under the current directory (or the path in `CLOUDLIB_DEBUG_INFO`), skips it when the recorded `pid`
+is no longer alive, and adopts `http://127.0.0.1:<port>` only after a short `GET /health` answers.
+That means launching the host from the repo root or from `CloudLib-Agent` finds a client that used a
+non-default port without any configuration. A failed probe falls through to the usual
+"cannot reach ... " error, and discovery is retried on the next call, so starting the client later
+still works. Discovery decisions are logged to stderr only when `CLOUDLIB_DEBUG_MCP_DEBUG=1`.
+
+To pin the port yourself, read the file and export it before launching the MCP host:
 
 ```bash
 PORT=$(python3 -c "import json;print(json.load(open('runs/agent/build/cloudlib-agent/agent-server.json'))['port'])")
@@ -295,8 +327,8 @@ export CLOUDLIB_DEBUG_URL="http://127.0.0.1:$PORT"
 
 Only the in-game `/cloudlib agent server stop` deletes the file. A client that exited any other way
 — a crash, a kill, or a plain quit — leaves it behind, still naming a port nothing is listening on.
-Probe before trusting it — `curl -s http://127.0.0.1:$PORT/health` — and start a fresh client if
-that refuses.
+That is exactly the case the `pid` check plus health probe exist to reject. Probe before trusting it
+by hand — `curl -s http://127.0.0.1:$PORT/health` — and start a fresh client if that refuses.
 
 The adapter only ever talks to 127.0.0.1, matching the server's bind address.
 
@@ -304,7 +336,8 @@ The adapter only ever talks to 127.0.0.1, matching the server's bind address.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CLOUDLIB_DEBUG_URL` | `http://127.0.0.1:8790` | Agent server base URL. A missing scheme is assumed to be `http://`. |
+| `CLOUDLIB_DEBUG_URL` | unset | Agent server base URL. A missing scheme is assumed to be `http://`. When unset, the discovery file search above is used, then `http://127.0.0.1:8790`. |
+| `CLOUDLIB_DEBUG_INFO` | unset | Path to the discovery file, overriding the current-directory search. |
 | `CLOUDLIB_DEBUG_TIMEOUT` | `15` | Per-request timeout in seconds. |
 | `CLOUDLIB_DEBUG_MAX_CHARS` | `500000` | Soft cap on one tool's text block; longer payloads are truncated with a marker. |
 | `CLOUDLIB_DEBUG_MCP_DEBUG` | unset | Set to `1` to log every request/response to stderr. |
@@ -348,17 +381,34 @@ not), and that the config JSON is valid. The stdio recipe above isolates the ada
 **Nothing on stdout looks like a reply.** By design: the adapter writes only protocol messages to
 stdout and all diagnostics to stderr. Set `CLOUDLIB_DEBUG_MCP_DEBUG=1` to watch the HTTP traffic.
 
-## Extending with `jvm.*` / `world.*` subtools
+## Known limitations
 
-`server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy. Future
-subsystems (`jvm` for attach/profiler work, `world` for block/entity/NBT queries) are added by
-appending a group and its handlers there — `tools/list` and `tools/call` pick them up
-automatically, and the HTTP side stays under the same served namespace (`/jvm/*`, `/world/*`).
-The module docstring has the three-step recipe.
+- **No retries.** A transport failure, timeout or `ok=false` envelope is reported to the host as a
+  tool error on the first attempt; the caller decides whether to retry. There is no backoff, and no
+  reconnect to a client that restarts on a new port once a URL has been adopted.
+- **Single-threaded, one request at a time.** The read loop handles stdin messages sequentially, so a
+  long request (a slow screenshot, a UI test run) blocks every other call. Requests cancelled by the
+  host still run to completion server-side.
+- **No JSON-RPC batching.** One object per line: a batch array is answered as an invalid-request
+  error, not fanned out. `tools/list`, `tools/call`, `ping` and `initialize` are the only implemented
+  methods — no resources, prompts, subscriptions or `listChanged` notifications.
+- **Text-cap truncation is silent apart from its marker.** A payload over `CLOUDLIB_DEBUG_MAX_CHARS`
+  is cut and annotated, so a very large tree or export manifest may be incomplete; narrow the query
+  rather than trusting a truncated result.
+
+## Extending with `world.*` subtools
+
+`server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy (`core`,
+`ui`, `picker`, `uitest`, `jvm`). A future subsystem (`world` for block/entity/NBT queries) is
+added by appending a group and its handlers there — `tools/list` and `tools/call` pick it up
+automatically, and the HTTP side stays under the same served namespace (`/world/*`). The module
+docstring has the three-step recipe.
 
 ## Files
 
 - `server.py` — the whole adapter (stdlib only).
-- `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess; handlers with
-  the HTTP GET stubbed). Run `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
+- `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess incl. an
+  ASCII stdio encoding; export/tree/jvm handlers with the HTTP GET stubbed; port discovery with the
+  urllib opener stubbed; HTTP-error envelope parsing). Run
+  `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
 - `README.md` — this file.
