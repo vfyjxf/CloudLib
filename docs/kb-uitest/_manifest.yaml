@@ -9,10 +9,13 @@
 #   dev.vfyjxf.cloudlib.uitest.scenarios  — the harness's own scenarios are DSL usage -> 02, MP ones -> 06
 #   dev.vfyjxf.cloudlib.uitest.support    — UiTestOverlayPlugin is a load-time plugin seam -> 07
 #   dev.vfyjxf.nimbus.dev / .demo / .content.*  — Nimbus consumer-side dev code has no harness topic of its own -> 07
-#   dev.vfyjxf.cloudlib.uitest.agent     — the agent debug tools (HTTP service, picker, MCP adapter) -> 08
+#   dev.vfyjxf.cloudlib.uitest.agent     — the agent debug tools (HTTP service, picker, MCP adapter) -> 08;
+#                                        the /debug JVM-debugger seam -> 09
+#   dev.vfyjxf.cloudlib.uitest.agent.debug — the JDI engine behind the /debug routes -> 09
 dev.vfyjxf.cloudlib.mixin.uitest: 03-ui-input.md, 04-embodiment.md
 dev.vfyjxf.cloudlib.uitest: 07-integration.md, 08-agent-debug-tools.md
-dev.vfyjxf.cloudlib.uitest.agent: 08-agent-debug-tools.md
+dev.vfyjxf.cloudlib.uitest.agent: 08-agent-debug-tools.md, 09-agent-jvm-debugger.md
+dev.vfyjxf.cloudlib.uitest.agent.debug: 09-agent-jvm-debugger.md
 dev.vfyjxf.cloudlib.uitest.api: 02-scenario-dsl.md, 04-embodiment.md, 05-capture-export.md
 dev.vfyjxf.cloudlib.uitest.capture: 05-capture-export.md
 dev.vfyjxf.cloudlib.uitest.engine: 01-engine-sessions.md
@@ -21,7 +24,7 @@ dev.vfyjxf.cloudlib.uitest.gametest: 06-mp-harness.md
 dev.vfyjxf.cloudlib.uitest.input: 03-ui-input.md, 04-embodiment.md
 dev.vfyjxf.cloudlib.uitest.mp: 06-mp-harness.md
 dev.vfyjxf.cloudlib.uitest.scenarios: 02-scenario-dsl.md, 06-mp-harness.md
-dev.vfyjxf.cloudlib.uitest.scenarios.agent: 08-agent-debug-tools.md
+dev.vfyjxf.cloudlib.uitest.scenarios.agent: 08-agent-debug-tools.md, 09-agent-jvm-debugger.md
 dev.vfyjxf.cloudlib.uitest.support: 07-integration.md
 dev.vfyjxf.nimbus.content.admin: 07-integration.md
 dev.vfyjxf.nimbus.content.perf: 07-integration.md

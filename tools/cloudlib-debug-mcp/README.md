@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the eighteen `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the thirty-three `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -133,6 +133,21 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_world_entities` | `GET /world/entities` | `radius` (number; default 32, max 256) |
 | `cloudlib_world_entity` | `GET /world/entity` | `id` (required) |
 | `cloudlib_world_player` | `GET /world/player` | — |
+| `cloudlib_debug_attach` | `POST /debug/attach` | — |
+| `cloudlib_debug_detach` | `POST /debug/detach` | — |
+| `cloudlib_debug_status` | `GET /debug/status` | — |
+| `cloudlib_debug_breakpoint_add` | `POST /debug/breakpoint` | `className` (required), `line`, `method`, `hold` (default `false`) |
+| `cloudlib_debug_breakpoint_remove` | `POST /debug/breakpoint/remove` | `id` (required) |
+| `cloudlib_debug_breakpoints` | `GET /debug/breakpoints` | — |
+| `cloudlib_debug_watchpoint_add` | `POST /debug/watchpoint` | `className` (required), `field` (required), `access`, `modify` |
+| `cloudlib_debug_watchpoint_remove` | `POST /debug/watchpoint/remove` | `id` (required) |
+| `cloudlib_debug_watchpoints` | `GET /debug/watchpoints` | — |
+| `cloudlib_debug_events` | `GET /debug/events` | `after` (cursor seq), `limit` (default 200, max 500) |
+| `cloudlib_debug_frames` | `GET /debug/frames` | `event` (required; seq) |
+| `cloudlib_debug_resume` | `POST /debug/resume` | — |
+| `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path` |
+| `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required) |
+| `cloudlib_debug_tracks` | `GET /debug/tracks` | — |
 
 `cloudlib_jvm_threads` lists the live threads (counts, deadlocked ids, and per-thread
 `id`/`name`/`state`/`daemon`/`priority`/`clientThread`); `stacks=true` adds each thread's full
@@ -151,6 +166,24 @@ distance — its `entities[].id` is what `cloudlib_world_entity(id)` takes, whic
 local player (`pos`, angles, `onGround`, health, `foodLevel`/`saturation`/`xpLevel`, `gameMode` and
 the `mainHand`/`offHand` stacks). All four need a loaded world and answer `NOT_RUNNING` without one;
 an unknown entity id answers `NOT_FOUND`.
+
+The `cloudlib_debug_*` group drives the in-process JVM debugger and is split in two halves with
+different requirements. The session half needs `cloudlib_debug_attach` first (idempotent; it connects
+to the JDWP listener this JVM was launched with — port from the `cloudlib.debug.jdwpPort` system
+property, default 8791) and answers `NOT_RUNNING` for every session-bound call until then:
+`cloudlib_debug_status`, `cloudlib_debug_breakpoint_add` / `_remove` / `cloudlib_debug_breakpoints`,
+`cloudlib_debug_watchpoint_add` / `_remove` / `cloudlib_debug_watchpoints`,
+`cloudlib_debug_events`, `cloudlib_debug_frames` and `cloudlib_debug_resume`. A probe returns
+`{id, state}` with `state` `PENDING` until the target class loads, `ARMED` once bound and `FAILED`
+with an `error` when it loaded but could not be resolved; a line breakpoint needs the class to carry
+line-number information, and a watchpoint needs at least one of `access`/`modify`. `hold=true` keeps
+the hitting thread suspended (so a hold on the client thread stalls the game) until
+`cloudlib_debug_resume` — read its snapshot with `cloudlib_debug_frames` first. `cloudlib_debug_events`
+is a cursor poll: pass the previous `latestSeq` as `after` (the log is a bounded ring buffer), with
+`limit` defaulting to 200 and capped at 500. The reflection half — `cloudlib_debug_track_add` /
+`_remove` / `cloudlib_debug_tracks` — polls a value path once per client tick and appends a `track`
+event on change; it needs **no** session and survives a detach. `cloudlib_debug_detach` disconnects
+and forgets the probes and event log.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
@@ -296,6 +329,25 @@ curl -sG "$BASE/world/entity" -d id=42 | python3 -m json.tool             # unkn
 curl -sG "$BASE/world/player" | python3 -m json.tool
 ```
 
+**Debugger** — attach first, then set probes and poll their events
+
+```bash
+curl -s -X POST "$BASE/debug/attach" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+curl -s "$BASE/debug/status" | python3 -m json.tool
+curl -s -X POST "$BASE/debug/breakpoint" -H 'Content-Type: application/json' \
+     -d '{"className":"dev.vfyjxf.cloudlib.api.ui.Scene","line":120,"hold":true}' | python3 -m json.tool
+curl -s -X POST "$BASE/debug/watchpoint" -H 'Content-Type: application/json' \
+     -d '{"className":"...","field":"count","modify":true}' | python3 -m json.tool
+curl -sG "$BASE/debug/events" -d after=0 -d limit=200 | python3 -m json.tool   # cursor: after=last latestSeq
+curl -sG "$BASE/debug/frames" -d event=3 | python3 -m json.tool                # snapshot of one hit
+curl -s -X POST "$BASE/debug/resume" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+curl -s -X POST "$BASE/debug/track" -H 'Content-Type: application/json' \
+     -d '{"name":"px","root":"player","path":"position.x"}' | python3 -m json.tool   # no attach needed
+curl -s -X POST "$BASE/debug/breakpoint/remove" -H 'Content-Type: application/json' -d '{"id":1}'
+curl -s -X POST "$BASE/debug/track/remove" -H 'Content-Type: application/json' -d '{"name":"px"}'
+curl -s -X POST "$BASE/debug/detach" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+```
+
 **Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):
 
 ```bash
@@ -423,7 +475,7 @@ stdout and all diagnostics to stderr. Set `CLOUDLIB_DEBUG_MCP_DEBUG=1` to watch 
 ## Extending with a new subtool group
 
 `server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy (`core`,
-`ui`, `picker`, `uitest`, `jvm`, `world`). A new namespace is added by appending a group and its
+`ui`, `picker`, `uitest`, `jvm`, `world`, `debug`). A new namespace is added by appending a group and its
 handlers there — `tools/list` and `tools/call` pick it up automatically, and the HTTP side stays
 under the same served namespace. The module docstring has the three-step recipe.
 
@@ -431,7 +483,7 @@ under the same served namespace. The module docstring has the three-step recipe.
 
 - `server.py` — the whole adapter (stdlib only).
 - `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess incl. an
-  ASCII stdio encoding; export/tree/jvm/world handlers with the HTTP GET stubbed; port discovery
-  with the urllib opener stubbed; HTTP-error envelope parsing). Run
+  ASCII stdio encoding; export/tree/jvm/world/debug handlers with the HTTP request stubbed; port
+  discovery with the urllib opener stubbed; HTTP-error envelope parsing). Run
   `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
 - `README.md` — this file.

@@ -22,7 +22,7 @@ Configuration (environment):
 Extending: adding a new subsystem
 ---------------------------------------------------------------------------
 Tools live in TOOL_GROUPS below, grouped by HTTP namespace (core, ui, picker,
-uitest, jvm, world).  Adding a new namespace is meant to be mechanical:
+uitest, jvm, world, debug).  Adding a new namespace is meant to be mechanical:
 
   1. Add a group key (e.g. "net") to TOOL_GROUPS.
   2. For each new tool append a 4-tuple
@@ -34,10 +34,11 @@ uitest, jvm, world).  Adding a new namespace is meant to be mechanical:
          return _proxy("GET", "/net/connections", query={"dump": args.get("dump")})
 
      Use _proxy for the normal path (it already maps transport failures,
-     non-200 statuses and ok=false envelopes onto MCP tool errors).  Only reach
-     for _request()/_ok()/_err() directly when a tool needs a custom result
-     shape (see _h_ui_screenshot and _h_ui_export, which also emit MCP image
-     blocks).
+     non-200 statuses and ok=false envelopes onto MCP tool errors).  For a POST
+     body build it with _body(...) so omitted (None) members are left out and the
+     server's own defaults apply.  Only reach for _request()/_ok()/_err() directly
+     when a tool needs a custom result shape (see _h_ui_screenshot and
+     _h_ui_export, which also emit MCP image blocks).
 
 Nothing else changes: TOOLS/TOOL_INDEX are derived from TOOL_GROUPS at import
 time, so tools/list and tools/call pick the new entries up automatically.
@@ -78,7 +79,9 @@ SERVER_INSTRUCTIONS = (
     "cloudlib_ui_export for a badge-annotated frame when you need to find a widget visually, then "
     "the cloudlib_pick_* trio to let a human click the element they mean. When the client looks "
     "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing; the "
-    "cloudlib_world_* quartet reads blocks, nearby entities and the local player."
+    "cloudlib_world_* quartet reads blocks, nearby entities and the local player; and the "
+    "cloudlib_debug_* group drives an in-process JDI debug session (breakpoints, watchpoints, "
+    "event snapshots) plus reflection value trackers that need no session."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
@@ -323,6 +326,16 @@ def _qstr(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _body(**fields):
+    """A JSON request body with unset (None) members dropped.
+
+    _request already drops None query parameters, so an omitted argument falls
+    through to the server's own default; the POST tools keep the same contract by
+    building their body here instead of sending explicit nulls.
+    """
+    return {name: value for name, value in fields.items() if value is not None}
 
 
 def _snippet(text, limit=300):
@@ -657,6 +670,88 @@ def _h_world_player(args):
     return _proxy("GET", "/world/player")
 
 
+def _h_debug_attach(args):
+    return _proxy("POST", "/debug/attach", body={})
+
+
+def _h_debug_detach(args):
+    return _proxy("POST", "/debug/detach", body={})
+
+
+def _h_debug_status(args):
+    return _proxy("GET", "/debug/status")
+
+
+def _h_debug_breakpoint_add(args):
+    return _proxy(
+        "POST",
+        "/debug/breakpoint",
+        body=_body(
+            className=args.get("className"),
+            line=args.get("line"),
+            method=args.get("method"),
+            hold=args.get("hold", False),
+        ),
+    )
+
+
+def _h_debug_breakpoint_remove(args):
+    return _proxy("POST", "/debug/breakpoint/remove", body={"id": args.get("id")})
+
+
+def _h_debug_breakpoints(args):
+    return _proxy("GET", "/debug/breakpoints")
+
+
+def _h_debug_watchpoint_add(args):
+    return _proxy(
+        "POST",
+        "/debug/watchpoint",
+        body=_body(
+            className=args.get("className"),
+            field=args.get("field"),
+            access=args.get("access", False),
+            modify=args.get("modify", False),
+        ),
+    )
+
+
+def _h_debug_watchpoint_remove(args):
+    return _proxy("POST", "/debug/watchpoint/remove", body={"id": args.get("id")})
+
+
+def _h_debug_watchpoints(args):
+    return _proxy("GET", "/debug/watchpoints")
+
+
+def _h_debug_events(args):
+    return _proxy("GET", "/debug/events", query={"after": args.get("after"), "limit": args.get("limit")})
+
+
+def _h_debug_frames(args):
+    return _proxy("GET", "/debug/frames", query={"event": args.get("event")})
+
+
+def _h_debug_resume(args):
+    return _proxy("POST", "/debug/resume", body={})
+
+
+def _h_debug_track_add(args):
+    return _proxy(
+        "POST",
+        "/debug/track",
+        body=_body(name=args.get("name"), root=args.get("root"), path=args.get("path")),
+    )
+
+
+def _h_debug_track_remove(args):
+    return _proxy("POST", "/debug/track/remove", body={"name": args.get("name")})
+
+
+def _h_debug_tracks(args):
+    return _proxy("GET", "/debug/tracks")
+
+
 # ---------------------------------------------------------------------------
 # tool registry
 # ---------------------------------------------------------------------------
@@ -807,6 +902,155 @@ _SCHEMA_UITEST_RUN = {
         },
     },
     "required": ["selection"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_BREAKPOINT_ADD = {
+    "type": "object",
+    "properties": {
+        "className": {
+            "type": "string",
+            "description": "Fully qualified class to break in, e.g. 'dev.vfyjxf.cloudlib.api.ui.Scene'.",
+        },
+        "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Source line for a line breakpoint. Exactly one of line or method must be "
+            "given. The class must have been compiled with line-number information (no -g:none).",
+        },
+        "method": {
+            "type": "string",
+            "description": "Break at the first location of this method instead of at a line. Exactly "
+            "one of line or method must be given.",
+        },
+        "hold": {
+            "type": "boolean",
+            "default": False,
+            "description": "true keeps the hitting thread suspended until cloudlib_debug_resume, so "
+            "you can inspect it afterwards; false captures the snapshot and releases it immediately. "
+            "A hold on the client thread stalls the game until resume.",
+        },
+    },
+    "required": ["className"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_BREAKPOINT_REMOVE = {
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "integer",
+            "description": "Breakpoint id from cloudlib_debug_breakpoint_add or "
+            "cloudlib_debug_breakpoints. An unknown id answers NOT_FOUND.",
+        },
+    },
+    "required": ["id"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_WATCHPOINT_ADD = {
+    "type": "object",
+    "properties": {
+        "className": {
+            "type": "string",
+            "description": "Fully qualified class owning the field, e.g. 'dev.vfyjxf.cloudlib.api.ui.Scene'.",
+        },
+        "field": {"type": "string", "description": "Field name to watch."},
+        "access": {
+            "type": "boolean",
+            "default": False,
+            "description": "Report reads of the field. At least one of access or modify must be true.",
+        },
+        "modify": {
+            "type": "boolean",
+            "default": False,
+            "description": "Report writes of the field. At least one of access or modify must be true.",
+        },
+    },
+    "required": ["className", "field"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_WATCHPOINT_REMOVE = {
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "integer",
+            "description": "Watchpoint id from cloudlib_debug_watchpoint_add or "
+            "cloudlib_debug_watchpoints. An unknown id answers NOT_FOUND.",
+        },
+    },
+    "required": ["id"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_EVENTS = {
+    "type": "object",
+    "properties": {
+        "after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cursor: return only events with a sequence number greater than this. "
+            "Pass the latestSeq of the previous call to poll incrementally; 0 (default) starts from "
+            "the oldest recorded event.",
+        },
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum events to return (server default 200, capped at 500).",
+        },
+    },
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_FRAMES = {
+    "type": "object",
+    "properties": {
+        "event": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Event sequence number from cloudlib_debug_events (events[].seq). An "
+            "unknown sequence answers NOT_FOUND.",
+        },
+    },
+    "required": ["event"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_TRACK_ADD = {
+    "type": "object",
+    "properties": {
+        "name": {
+            "type": "string",
+            "description": "Name for the tracker; it is the key for cloudlib_debug_track_remove and "
+            "appears on its track events.",
+        },
+        "root": {
+            "type": "string",
+            "enum": ["player", "level", "screen", "entity:<networkId>"],
+            "description": "Object the path is walked over: 'player', 'level', 'screen', or "
+            "'entity:<networkId>' for one entity (id from cloudlib_world_entities).",
+        },
+        "path": {
+            "type": "string",
+            "description": "Dot-separated chain of fields and no-argument getters over the root, e.g. "
+            "'position.x' or 'menu.title'. Omit or leave empty to track the root value itself.",
+        },
+    },
+    "required": ["name", "root"],
+    "additionalProperties": False,
+}
+
+_SCHEMA_DEBUG_TRACK_REMOVE = {
+    "type": "object",
+    "properties": {
+        "name": {
+            "type": "string",
+            "description": "Tracker name from cloudlib_debug_track_add. An unknown name answers "
+            "NOT_FOUND.",
+        },
+    },
+    "required": ["name"],
     "additionalProperties": False,
 }
 
@@ -971,6 +1215,136 @@ TOOL_GROUPS = {
             "loaded world: without one the server answers NOT_RUNNING.",
             _SCHEMA_EMPTY,
             _h_world_player,
+        ),
+    ],
+    "debug": [
+        (
+            "cloudlib_debug_attach",
+            "Connect the in-process debugger to this JVM's JDWP listener (the harness client is "
+            "launched with -agentlib:jdwp; its port is the cloudlib.debug.jdwpPort system property, "
+            "default 8791) and start the event reader. Idempotent — an already attached session is "
+            "returned unchanged. Returns {attached, jdwpPort}; a JVM launched without the JDWP flag "
+            "answers INTERNAL with the launch guidance. Attach before any session-bound debug call.",
+            _SCHEMA_EMPTY,
+            _h_debug_attach,
+        ),
+        (
+            "cloudlib_debug_detach",
+            "Disconnect the debug session, deleting every breakpoint and watchpoint request and "
+            "forgetting every recorded event. Returns {attached:false, detached:true}; answers "
+            "NOT_RUNNING when nothing is attached. Value trackers survive a detach — they need no "
+            "session.",
+            _SCHEMA_EMPTY,
+            _h_debug_detach,
+        ),
+        (
+            "cloudlib_debug_status",
+            "Whether a session is attached, the JDWP port it is on, and the current breakpoints[], "
+            "watchpoints[] and tracks[]. Works with or without a session (tracks need none); use it "
+            "to re-read the probe state after a hit.",
+            _SCHEMA_EMPTY,
+            _h_debug_status,
+        ),
+        (
+            "cloudlib_debug_breakpoint_add",
+            "Set a breakpoint on className at exactly one of line or method. Returns {id, state} with "
+            "state PENDING while the class is not loaded yet, ARMED once its location is bound, and "
+            "FAILED (with an error member) when the class did load but could not be resolved. hold=true "
+            "keeps the hitting thread suspended until cloudlib_debug_resume — a hold on the client "
+            "thread stalls the game — while hold=false captures the snapshot and releases it. A line "
+            "breakpoint needs the class to carry line-number information (not compiled with -g:none)."
+            " Needs an attached session (NOT_RUNNING otherwise).",
+            _SCHEMA_DEBUG_BREAKPOINT_ADD,
+            _h_debug_breakpoint_add,
+        ),
+        (
+            "cloudlib_debug_breakpoint_remove",
+            "Delete one breakpoint and its requests, by the id from cloudlib_debug_breakpoint_add. "
+            "Returns the remaining breakpoints; an unknown id answers NOT_FOUND. Needs an attached "
+            "session.",
+            _SCHEMA_DEBUG_BREAKPOINT_REMOVE,
+            _h_debug_breakpoint_remove,
+        ),
+        (
+            "cloudlib_debug_breakpoints",
+            "Every registered breakpoint with its id, target and state (PENDING/ARMED/FAILED). Needs "
+            "an attached session.",
+            _SCHEMA_EMPTY,
+            _h_debug_breakpoints,
+        ),
+        (
+            "cloudlib_debug_watchpoint_add",
+            "Watch a field on className for access (reads) and/or modification (writes); at least "
+            "one of the two must be true. Same pending-until-the-class-loads terms as a breakpoint, "
+            "and the same {id, state}. Needs an attached session; neither flag set answers BAD_REQUEST.",
+            _SCHEMA_DEBUG_WATCHPOINT_ADD,
+            _h_debug_watchpoint_add,
+        ),
+        (
+            "cloudlib_debug_watchpoint_remove",
+            "Delete one watchpoint and its requests, by the id from cloudlib_debug_watchpoint_add. "
+            "Returns the remaining watchpoints; an unknown id answers NOT_FOUND. Needs an attached "
+            "session.",
+            _SCHEMA_DEBUG_WATCHPOINT_REMOVE,
+            _h_debug_watchpoint_remove,
+        ),
+        (
+            "cloudlib_debug_watchpoints",
+            "Every registered watchpoint with its id, field, access/modify flags and state "
+            "(PENDING/ARMED/FAILED). Needs an attached session.",
+            _SCHEMA_EMPTY,
+            _h_debug_watchpoints,
+        ),
+        (
+            "cloudlib_debug_events",
+            "Poll the recorded events (kind breakpoint|watchpoint|track) with a cursor: returns the "
+            "events with a sequence number greater than after, oldest first, plus latestSeq. Poll by "
+            "passing the previous call's latestSeq as after — the log is a bounded ring buffer, so an "
+            "old cursor may have been overwritten. limit defaults to 200 and is capped at 500. Needs "
+            "an attached session.",
+            _SCHEMA_DEBUG_EVENTS,
+            _h_debug_events,
+        ),
+        (
+            "cloudlib_debug_frames",
+            "The stored hit snapshot of one event (its seq from cloudlib_debug_events): the probe, "
+            "the thread, the hit location {class, method, line} and up to 8 frames with their locals, "
+            "exactly as captured at the hit. Use it to inspect the state a breakpoint or watchpoint "
+            "fired in; an unknown sequence answers NOT_FOUND. Needs an attached session.",
+            _SCHEMA_DEBUG_FRAMES,
+            _h_debug_frames,
+        ),
+        (
+            "cloudlib_debug_resume",
+            "Release every thread held by a hold=true probe. Returns {resumed:<n>} — the number of "
+            "threads released. Call it after inspecting the snapshot of a hold hit, or the client "
+            "thread stays suspended and the game does not tick. Needs an attached session.",
+            _SCHEMA_EMPTY,
+            _h_debug_resume,
+        ),
+        (
+            "cloudlib_debug_track_add",
+            "Register a tick-polled value tracker: each client tick the root object is resolved, path "
+            "is walked over it, and any change to the ending value is appended to the event log as a "
+            "track event (read them with cloudlib_debug_events). The root is evaluated once here, so "
+            "an unknown root or an unresolvable path is rejected with BAD_REQUEST before the tracker "
+            "exists. Returns {name, root, path}. Trackers are plain reflection and do NOT need an "
+            "attached session.",
+            _SCHEMA_DEBUG_TRACK_ADD,
+            _h_debug_track_add,
+        ),
+        (
+            "cloudlib_debug_track_remove",
+            "Remove the tracker with this name. Returns {name, removed}; an unknown name answers "
+            "NOT_FOUND. Needs no attached session.",
+            _SCHEMA_DEBUG_TRACK_REMOVE,
+            _h_debug_track_remove,
+        ),
+        (
+            "cloudlib_debug_tracks",
+            "Every registered tracker with its name, root and path. Needs no attached session.",
+            _SCHEMA_EMPTY,
+            _h_debug_tracks,
         ),
     ],
 }

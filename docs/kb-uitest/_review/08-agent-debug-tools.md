@@ -143,3 +143,22 @@ explains the mechanism, 3-column table, 8169/8192 bytes, 0 CJK, all cross-links 
 - **Budget.** 8191/8192 bytes; the world row cost ~330 B, recovered from the mental-model jvm
   sentence, the inspect/uitest-report field lists, the example comments and the merged
   callback-into-server bullet. `kb_check.py` PASS, 0 failures, 0 warnings.
+
+## Addendum 2026-10-10 — the /debug namespace moves to topic 09
+
+- **What changed.** The agent surface gained a third namespace: `/debug/*`, an in-process JDI
+  debugger (attach/detach, PENDING→ARMED breakpoints and watchpoints, a 500-event ring with frame
+  and locals snapshots, hold/resume) plus per-tick reflection value trackers that need no session.
+  The engine lives in the new package `dev.vfyjxf.cloudlib.uitest.agent.debug`; the topic is 09,
+  this file keeps the transport, envelope and discovery facts only. The harness runs launch with
+  `-agentlib:jdwp` + `--add-modules jdk.attach,jdk.jdi` and hand the port over in
+  `-Dcloudlib.debug.jdwpPort` (`-PclDebugPort`, default 8791).
+- **This file's edit.** Only the scenario roster line changed: the group gains `agentDebug`
+  (eight scenarios), and the "Seven … scenarios:" prefix was swapped for "`agenttools`:" to stay
+  inside the byte budget — 8189/8192 after the swap.
+- **Manifest and index.** `_manifest.yaml` maps `…agent.debug` to 09 and adds 09 to the `…agent`
+  and `…scenarios.agent` rows; `_index.md` gained the 09 routing row.
+- **Verification.** The engine was proven by a throwaway `cloudlib.agentDebug` scenario (real
+  breakpoint hit on the scenario's own method, locals snapshot naming the argument, detach clean —
+  10/10 checks) which was then deleted; a permanent scenario of the same name re-pins the contract
+  in the same change that lands this addendum.

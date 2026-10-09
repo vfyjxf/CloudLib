@@ -64,6 +64,9 @@ public final class AgentHttpServer implements AgentTransport {
     /** The pad {@code /ui/screenshot} uses around an element crop when the caller omits it. */
     private static final int defaultPad = 8;
 
+    /** The page {@code /debug/events} returns when the caller omits {@code limit}. */
+    private static final int defaultEventLimit = 200;
+
     private final Object lock = new Object();
 
     private @Nullable HttpServer server;
@@ -157,7 +160,7 @@ public final class AgentHttpServer implements AgentTransport {
     }
 
     /** Every endpoint, keyed by {@code "METHOD /path"} and registered in namespace blocks. */
-    private static final Map<String, Route> routes = new LinkedHashMap<>();
+    private static final Map<String, Endpoint> routes = new LinkedHashMap<>();
 
     static {
         registerUi();
@@ -165,10 +168,26 @@ public final class AgentHttpServer implements AgentTransport {
         registerUitest();
         registerJvm();
         registerWorld();
+        registerDebug();
     }
 
+    /** Registers a route whose service call runs on the Minecraft client thread. */
     private static void route(String method, String path, Route route) {
-        routes.put(method + " " + path, route);
+        routes.put(method + " " + path, new Endpoint(route, true));
+    }
+
+    /**
+     * Registers a route whose service call runs on the handler thread.
+     *
+     * <p>Reserved for the routes that must not be hopped: the debug surface answers HTTP about a
+     * debugger whose whole point is that the client thread may be stopped, and a hop would wait for
+     * the very thread {@code /debug/resume} exists to release. Reading client state from a handler
+     * thread is not the risk here — these services touch only debugger state and cached snapshots —
+     * so the one debug route that does read the client, {@code /debug/track}, hops like everything
+     * else.
+     */
+    private static void routeDirect(String method, String path, Route route) {
+        routes.put(method + " " + path, new Endpoint(route, false));
     }
 
     // region route namespaces
@@ -246,18 +265,94 @@ public final class AgentHttpServer implements AgentTransport {
         route("GET", "/world/player", (query, body) -> AgentServices.tools()::worldPlayer);
     }
 
+    /**
+     * The debug surface. Everything except {@code /debug/track} runs on the handler thread — see
+     * {@link #routeDirect} — because a debugger session's state belongs to no Minecraft thread and
+     * because {@code /debug/resume} must stay callable while the client thread is suspended by a
+     * held breakpoint.
+     */
+    private static void registerDebug() {
+        routeDirect("POST", "/debug/attach", (query, body) -> AgentServices.debug()::attach);
+        routeDirect("POST", "/debug/detach", (query, body) -> AgentServices.debug()::detach);
+        routeDirect("GET", "/debug/status", (query, body) -> AgentServices.debug()::status);
+        routeDirect("POST", "/debug/breakpoint", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            String className = requireStringField(request, "className");
+            Integer line = optionalIntField(request, "line");
+            String method = optionalStringField(request, "method");
+            boolean hold = optionalBoolField(request, "hold", false);
+            return () -> AgentServices.debug().addBreakpoint(className, line, method, hold);
+        });
+        routeDirect("POST", "/debug/breakpoint/remove", (query, body) -> {
+            int id = requireIntField(requireJsonObject(body), "id");
+            return () -> AgentServices.debug().removeBreakpoint(id);
+        });
+        routeDirect("GET", "/debug/breakpoints", (query, body) -> AgentServices.debug()::breakpoints);
+        routeDirect("POST", "/debug/watchpoint", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            String className = requireStringField(request, "className");
+            String field = requireStringField(request, "field");
+            boolean access = optionalBoolField(request, "access", false);
+            boolean modify = optionalBoolField(request, "modify", false);
+            return () -> AgentServices.debug().addWatchpoint(className, field, access, modify);
+        });
+        routeDirect("POST", "/debug/watchpoint/remove", (query, body) -> {
+            int id = requireIntField(requireJsonObject(body), "id");
+            return () -> AgentServices.debug().removeWatchpoint(id);
+        });
+        routeDirect("GET", "/debug/watchpoints", (query, body) -> AgentServices.debug()::watchpoints);
+        routeDirect("GET", "/debug/events", (query, body) -> {
+            long after = optionalLong(query, "after", 0L);
+            Integer requested = optionalInt(query, "limit");
+            int limit = requested == null ? defaultEventLimit : requested;
+            return () -> AgentServices.debug().events(after, limit);
+        });
+        routeDirect("GET", "/debug/frames", (query, body) -> {
+            long event = requireLong(query, "event");
+            return () -> AgentServices.debug().frames(event);
+        });
+        routeDirect("POST", "/debug/resume", (query, body) -> AgentServices.debug()::resume);
+        route("POST", "/debug/track", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            String name = requireStringField(request, "name");
+            String root = requireStringField(request, "root");
+            String path = optionalStringField(request, "path");
+            String resolved = path == null ? "" : path;
+            return () -> AgentServices.debug().addTrack(name, root, resolved);
+        });
+        routeDirect("POST", "/debug/track/remove", (query, body) -> {
+            String name = requireStringField(requireJsonObject(body), "name");
+            return () -> AgentServices.debug().removeTrack(name);
+        });
+        routeDirect("GET", "/debug/tracks", (query, body) -> AgentServices.debug()::tracks);
+    }
+
     // endregion
 
     private static Answer dispatch(String method, String path, Map<String, String> query, String body) {
-        Route route = routes.get(method + " " + path);
-        if (route == null) {
+        Endpoint endpoint = routes.get(method + " " + path);
+        if (endpoint == null) {
             return new Answer(
                 404,
                 -1,
                 AgentResult.error(AgentErrors.notFound, "no such endpoint: " + method + " " + path)
             );
         }
-        return hop(route.prepare(query, body));
+        ServiceCall call = endpoint.route().prepare(query, body);
+        return endpoint.clientThread() ? hop(call) : direct(call);
+    }
+
+    /**
+     * Runs {@code call} on the handler thread and renders its own outcome. The tick is unknown
+     * here — reading it is a client-thread read — so the envelope carries the same {@code -1} the
+     * hopped path uses while no level is loaded.
+     */
+    private static Answer direct(ServiceCall call) {
+        try {
+            return new Answer(200, -1, call.call());
+        } catch (Throwable t) {
+            return new Answer(500, -1, AgentResult.error(AgentErrors.internal, describe(t)));
+        }
     }
 
     /**
@@ -376,6 +471,77 @@ public final class AgentHttpServer implements AgentTransport {
         return selection.getAsString();
     }
 
+    /**
+     * The POST body as a JSON object. An empty body and {@code {}} are both read as an object
+     * without any field, exactly as {@link #requireSelection} does, so a caller that sends nothing
+     * still gets the ordinary 400 envelope for a missing field rather than a parse error.
+     */
+    private static JsonObject requireJsonObject(@Nullable String body) {
+        String text = body == null || body.isBlank() ? "{}" : body;
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(text);
+        } catch (JsonParseException e) {
+            throw new BadRequest("request body is not valid JSON");
+        }
+        if (!parsed.isJsonObject()) {
+            throw new BadRequest("request body must be a JSON object");
+        }
+        return parsed.getAsJsonObject();
+    }
+
+    private static String requireStringField(JsonObject body, String name) {
+        String value = optionalStringField(body, name);
+        if (value == null) {
+            throw new BadRequest("missing required field: " + name);
+        }
+        return value;
+    }
+
+    private static @Nullable String optionalStringField(JsonObject body, String name) {
+        JsonElement value = body.get(name);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new BadRequest("field '" + name + "' is not a string");
+        }
+        return value.getAsString();
+    }
+
+    private static int requireIntField(JsonObject body, String name) {
+        JsonElement value = body.get(name);
+        if (value == null || value.isJsonNull()) {
+            throw new BadRequest("missing required field: " + name);
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw new BadRequest("field '" + name + "' is not an integer");
+        }
+        return value.getAsInt();
+    }
+
+    private static @Nullable Integer optionalIntField(JsonObject body, String name) {
+        JsonElement value = body.get(name);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw new BadRequest("field '" + name + "' is not an integer");
+        }
+        return value.getAsInt();
+    }
+
+    private static boolean optionalBoolField(JsonObject body, String name, boolean fallback) {
+        JsonElement value = body.get(name);
+        if (value == null || value.isJsonNull()) {
+            return fallback;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+            throw new BadRequest("field '" + name + "' is not a boolean");
+        }
+        return value.getAsBoolean();
+    }
+
     private static Map<String, String> parseQuery(@Nullable String rawQuery) {
         Map<String, String> params = new LinkedHashMap<>();
         if (rawQuery == null || rawQuery.isEmpty()) {
@@ -462,6 +628,27 @@ public final class AgentHttpServer implements AgentTransport {
         throw new BadRequest("parameter '" + name + "' is not a boolean: " + value);
     }
 
+    private static long requireLong(Map<String, String> query, String name) {
+        String value = query.get(name);
+        if (value == null) {
+            throw new BadRequest("missing required parameter: " + name);
+        }
+        return parseLong(name, value);
+    }
+
+    private static long optionalLong(Map<String, String> query, String name, long fallback) {
+        String value = query.get(name);
+        return value == null ? fallback : parseLong(name, value);
+    }
+
+    private static long parseLong(String name, String value) {
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            throw new BadRequest("parameter '" + name + "' is not an integer: " + value);
+        }
+    }
+
     private static int parseInteger(String name, String value) {
         try {
             return Integer.parseInt(value.trim());
@@ -500,6 +687,9 @@ public final class AgentHttpServer implements AgentTransport {
     private interface ServiceCall {
         AgentResult call();
     }
+
+    /** One registered endpoint: how to prepare its call, and which thread runs it. */
+    private record Endpoint(Route route, boolean clientThread) {}
 
     /** A dispatch outcome: the HTTP status, the client tick it was observed at, and the payload. */
     private record Answer(int status, long tick, AgentResult result) {}

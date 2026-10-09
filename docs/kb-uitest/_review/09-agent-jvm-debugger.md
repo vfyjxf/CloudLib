@@ -1,0 +1,54 @@
+# Review — 09-agent-jvm-debugger.md
+
+Audit pass: 2026-10-10 (validator: main agent, branch `agent-tools`). Every `File.java:line`
+anchor grepped against the implementation under `src/uitestMod/java/…/agent/` after the
+`cloudlib.debug.jdwpPort` rename landed; the route semantics read off `DebugService`'s javadoc and
+`DebugSession`/`DebugProbes`, not the plan.
+
+## Counts
+
+| Measure | Value |
+| --- | --- |
+| `File.java:line` references | 21 |
+| distinct source files cited | 9 |
+| `scenario:<name>` tokens | 1 (`cloudlib.agentDebug`) |
+| sections (When-to-read + 7 parts) | 8, correct order |
+| API table columns | 3 (`Signature` / `Purpose` / `Contract`) |
+| bytes at review | 6986 (limit 8192) |
+| CJK characters | 0 |
+
+## Anchor evidence
+
+- `DebugServiceImpl.java:45,48,76,103,115,133,182` → the `cloudlib.debug.jdwpPort` property (post-
+  rename), `launchGuidance` (the `Agent_OnAttach` absence), `attach`, the `LinkageError` → INTERNAL
+  guard, `detach`, `status`, `frames`.
+- `DebugProbes.java:54,57,60,82,106,143,167,271,321` → the three probe states, both add/remove
+  pairs, `SUSPEND_EVENT_THREAD` on hit requests, `SUSPEND_NONE` on the class-prepare request.
+- `DebugSession.java:72,173,256,277,320,387,401` → `maxFrames`, `resume`, the hold gate on event-set
+  release, watchpoint re-arm, `capture`, the `AbsentInformationException` locals guard,
+  `watchpointExtra`.
+- `DebugEventLog.java:40,43,96,130` → capacity 500, page clamp, the cursor `page`, `clear` keeping
+  the sequence.
+- `TickTracker.java:60,83,119,169,202` → registration-time evaluation, remove, the equals-against-
+  held-previous comparison, the four roots, field-beats-getter path steps.
+- `AgentHttpServer.java:274,315` → `registerDebug`, the one hopped route (`/debug/track`).
+- `AgentServices.java:26,51` → the seam registration and accessor.
+- `cloudlib-uitest.gradle:136,138,139` / `build.gradle:112,114,115` → the `--add-modules`,
+  `-agentlib:jdwp` and `cloudlib.debug.jdwpPort` wiring in both runs.
+
+## Deliberate shape
+
+- **No envelope restatement.** The table opens by delegating envelope/error-code/transport facts to
+  08; the debug topic owns only the `/debug` namespace and the launch wiring.
+- **Deviation record.** Two of the implementer's spec deviations are load-bearing and are documented
+  as contracts: JDWP can only start with the JVM (this JDK's libjdwp has no `Agent_OnAttach`), and
+  the debug routes run on the handler thread because a hop deadlocks `/debug/resume` against a held
+  client thread.
+- **Correction folded in.** The tracker's "mutable value seen as a change" claim was wrong (a same-
+  reference mutation compares equal to itself); both the source javadoc and this topic state the
+  real rule.
+
+## Verdict
+
+**trustworthy** — anchors verified post-rename, wire shapes read off the writers, 6986/8192 bytes,
+0 CJK; `kb_check.py` verdict recorded in the 08 addendum covering the same change.

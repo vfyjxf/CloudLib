@@ -23,6 +23,7 @@ public final class AgentServices {
     );
     private static final PickerService picker = loadFirst(PickerService.class, new UnavailablePicker());
     private static final UitestService uitest = loadFirst(UitestService.class, new UnavailableUitest());
+    private static final DebugService debug = loadFirst(DebugService.class, new UnavailableDebug());
 
     private AgentServices() {}
 
@@ -44,6 +45,11 @@ public final class AgentServices {
     /** The uitest bridge seam. */
     public static UitestService uitest() {
         return uitest;
+    }
+
+    /** The in-process JVM debugger seam. */
+    public static DebugService debug() {
+        return debug;
     }
 
     private static <T> T loadFirst(Class<T> type, T fallback) {
@@ -189,6 +195,88 @@ public final class AgentServices {
 
         @Override
         public AgentResult report() {
+            return unavailable();
+        }
+    }
+
+    private static final class UnavailableDebug implements DebugService {
+        @Override
+        public AgentResult attach() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult detach() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult status() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult addBreakpoint(
+            String className,
+            @Nullable Integer line,
+            @Nullable String method,
+            boolean hold
+        ) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult removeBreakpoint(int id) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult breakpoints() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult addWatchpoint(String className, String field, boolean access, boolean modify) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult removeWatchpoint(int id) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult watchpoints() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult events(long after, int limit) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult frames(long eventSeq) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult resume() {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult addTrack(String name, String root, String path) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult removeTrack(String name) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult tracks() {
             return unavailable();
         }
     }

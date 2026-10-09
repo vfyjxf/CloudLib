@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 18
+EXPECTED_TOOL_COUNT = 33
 
 
 def _rpc_lines():
@@ -130,14 +130,16 @@ HEALTH_OK = json.dumps({"schema": 1, "ok": True, "tick": 1, "data": {"gameState"
 
 
 class _RecordingOpener:
-    """Answers every request with one body and keeps the URLs it was asked for."""
+    """Answers every request with one body and keeps the URLs and bodies it saw."""
 
     def __init__(self, body):
         self.body = body
         self.urls = []
+        self.bodies = []
 
     def open(self, request, timeout=None):
         self.urls.append(request.full_url)
+        self.bodies.append(request.data)
         return _FakeResponse(self.body)
 
 
@@ -193,6 +195,22 @@ class ToolsListSubprocessTest(unittest.TestCase):
         entity = next(tool for tool in tools if tool["name"] == "cloudlib_world_entity")
         self.assertEqual(entity["inputSchema"]["required"], ["id"])
 
+        debug_names = [name for name in names if name.startswith("cloudlib_debug_")]
+        self.assertEqual(len(debug_names), 15)
+        self.assertIn("cloudlib_debug_attach", names)
+        self.assertIn("cloudlib_debug_frames", names)
+        self.assertIn("cloudlib_debug_track_add", names)
+
+        breakpoint_add = next(tool for tool in tools if tool["name"] == "cloudlib_debug_breakpoint_add")
+        self.assertEqual(breakpoint_add["inputSchema"]["required"], ["className"])
+        self.assertEqual(
+            sorted(breakpoint_add["inputSchema"]["properties"]),
+            ["className", "hold", "line", "method"],
+        )
+
+        watchpoint_add = next(tool for tool in tools if tool["name"] == "cloudlib_debug_watchpoint_add")
+        self.assertEqual(watchpoint_add["inputSchema"]["required"], ["className", "field"])
+
     def test_survives_ascii_stdio_encoding(self):
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "ascii"
@@ -217,13 +235,17 @@ class ToolsListSubprocessTest(unittest.TestCase):
 
 
 class RequestCaptureMixin:
-    """Replace server._request with a recorder plus a canned envelope."""
+    """Replace server._request with a recorder plus a canned envelope.
+
+    Each recorded call is the 4-tuple (method, path, query, body); GET tools
+    leave body None and POST tools leave query empty.
+    """
 
     def capture(self, envelope):
         calls = []
 
         def fake_request(method, path, query=None, body=None):
-            calls.append((method, path, dict(query or {})))
+            calls.append((method, path, dict(query or {}), body))
             return envelope
 
         patcher = mock.patch.object(server, "_request", fake_request)
@@ -238,7 +260,7 @@ class UiExportHandlerTest(RequestCaptureMixin, unittest.TestCase):
 
         result = server._h_ui_export({"scene": 0, "all": True, "maxMarks": 5})
 
-        method, path, query = calls[0]
+        method, path, query, _recorded_body = calls[0]
         self.assertEqual((method, path), ("GET", "/ui/export"))
         self.assertEqual(query["scene"], 0)
         self.assertTrue(query["all"])
@@ -408,6 +430,183 @@ class WorldToolsTest(RequestCaptureMixin, unittest.TestCase):
         self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/world/player"))
         self.assertEqual(calls[0][2], {})
         self.assertFalse(result["isError"])
+
+
+class DebugToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 11, "data": {}}
+
+    def test_attach_is_a_bare_post(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_debug_attach({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/attach"))
+        self.assertEqual(calls[0][3], {})
+        self.assertFalse(result["isError"])
+
+    def test_detach_is_a_bare_post(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_detach({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/detach"))
+        self.assertEqual(calls[0][3], {})
+
+    def test_status_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_status({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/status"))
+        self.assertEqual(calls[0][2], {})
+
+    def test_breakpoint_add_sends_line_and_hold(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add({"className": "a.B", "line": 42, "hold": True})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/breakpoint"))
+        self.assertEqual(calls[0][3], {"className": "a.B", "line": 42, "hold": True})
+
+    def test_breakpoint_add_omits_the_unused_locator(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add({"className": "a.B", "method": "tick"})
+
+        # hold defaults false and method is used, so line must not be sent as null.
+        self.assertEqual(calls[0][3], {"className": "a.B", "method": "tick", "hold": False})
+
+    def test_breakpoint_remove_sends_the_id(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_remove({"id": 3})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/breakpoint/remove"))
+        self.assertEqual(calls[0][3], {"id": 3})
+
+    def test_breakpoints_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoints({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/breakpoints"))
+
+    def test_watchpoint_add_sends_field_and_flags(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_watchpoint_add({"className": "a.B", "field": "count", "modify": True})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/watchpoint"))
+        self.assertEqual(calls[0][3], {"className": "a.B", "field": "count", "access": False, "modify": True})
+
+    def test_watchpoint_add_defaults_both_flags_false(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_watchpoint_add({"className": "a.B", "field": "count"})
+
+        self.assertEqual(calls[0][3], {"className": "a.B", "field": "count", "access": False, "modify": False})
+
+    def test_watchpoint_remove_sends_the_id(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_watchpoint_remove({"id": 9})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/watchpoint/remove"))
+        self.assertEqual(calls[0][3], {"id": 9})
+
+    def test_watchpoints_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_watchpoints({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/watchpoints"))
+
+    def test_events_passes_cursor_and_limit(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_events({"after": 17, "limit": 50})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/events"))
+        self.assertEqual(calls[0][2], {"after": 17, "limit": 50})
+
+    def test_events_omits_absent_cursor_and_limit(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_events({})
+
+        # _request drops None query values, so the server defaults (after=0, limit=200) apply.
+        self.assertIs(calls[0][2]["after"], None)
+        self.assertIs(calls[0][2]["limit"], None)
+
+    def test_events_default_url_has_no_cursor_params(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_debug_events({})
+
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/debug/events"])
+
+    def test_frames_sends_the_event_seq(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_frames({"event": 4})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/frames"))
+        self.assertEqual(calls[0][2], {"event": 4})
+
+    def test_resume_is_a_bare_post(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_resume({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/resume"))
+        self.assertEqual(calls[0][3], {})
+
+    def test_track_add_sends_name_root_and_path(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_add({"name": "px", "root": "player", "path": "position.x"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/track"))
+        self.assertEqual(calls[0][3], {"name": "px", "root": "player", "path": "position.x"})
+
+    def test_track_add_omits_absent_path(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_add({"name": "px", "root": "screen"})
+
+        # No path means the root value itself; the server resolves "" for an absent path.
+        self.assertEqual(calls[0][3], {"name": "px", "root": "screen"})
+
+    def test_track_remove_sends_the_name(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_track_remove({"name": "px"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/track/remove"))
+        self.assertEqual(calls[0][3], {"name": "px"})
+
+    def test_tracks_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_tracks({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/tracks"))
+
+    def test_breakpoint_add_posts_a_json_body(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            result = server._h_debug_breakpoint_add({"className": "a.B", "line": 42, "hold": True})
+
+        self.assertFalse(result["isError"])
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/debug/breakpoint"])
+        self.assertEqual(
+            json.loads(opener.bodies[0].decode("utf-8")),
+            {"className": "a.B", "line": 42, "hold": True},
+        )
 
 
 class StdioEncodingTest(unittest.TestCase):

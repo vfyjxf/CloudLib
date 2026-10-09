@@ -34,6 +34,11 @@ def clUiTestUpdateGolden = project.hasProperty('clTestUpdateGolden')
 def clUiTestHeadless = project.hasProperty('clTestHeadless')
 def clUiTestModVersion = project.mod_version.toString()
 
+// The port the harness client's JDWP listener binds, as a string so it can go both into the agent
+// argument and into the system property the mod reads. See the clientTests run below for why the
+// listener has to start with the JVM.
+def clDebugPort = (project.findProperty('clDebugPort') ?: '8791').toString()
+
 // The real input driver warps the OS cursor, which needs a visible, focused window. Rejected at
 // configuration time rather than quietly downgraded to the synthetic driver.
 if (clUiTestHeadless && clUiTestInputMode != null && clUiTestInputMode.equalsIgnoreCase('REAL')) {
@@ -120,6 +125,18 @@ neoForge.runs {
     clientTests {
         client()
         gameDirectory = project.file('runs/client-tests')
+        // The agent debug surface's JVM access. jdk.attach and jdk.jdi are not in the module graph a
+        // classpath application resolves by default, so the /debug routes can only load their JDI
+        // types when they are added here. JDWP itself has to exist from the JVM's own launch: this
+        // JDK's libjdwp exports Agent_OnLoad and no Agent_OnAttach, so
+        // VirtualMachine.loadAgentLibrary("jdwp", ...) fails with "Agent_OnAttach is not available in
+        // jdwp" and a running JVM cannot be made debuggable after the fact. The listener therefore
+        // starts with the client and the port it binds is handed to the mod, which is what
+        // POST /debug/attach connects to; -PclDebugPort moves it off the default.
+        jvmArgument '--add-modules'
+        jvmArgument 'jdk.attach,jdk.jdi'
+        jvmArgument "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:${clDebugPort}"
+        systemProperty 'cloudlib.debug.jdwpPort', clDebugPort
         if (clUiTestSelection != null) {
             systemProperty 'cloudlib.uitest.run', clUiTestSelection
             systemProperty 'cloudlib.uitest.out', clUiTestOut

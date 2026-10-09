@@ -1,0 +1,263 @@
+package dev.vfyjxf.cloudlib.uitest.agent.debug;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentErrors;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentResult;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.Level;
+import org.jspecify.annotations.Nullable;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Watches values that only exist while the client runs: one sample per client tick, and an event
+ * whenever the sampled value is no longer equal to the one before it.
+ *
+ * <p><b>Why this is not JDI.</b> A watchpoint in the debugger means an event request on a field,
+ * which needs a debug session, stops the thread on every access, and cannot see anything the code
+ * never touches. The values an agent actually wants to follow — the player's position, the health
+ * of the entity in front of it, the screen that is open — live in objects the client already has,
+ * and reading them once a tick is free. So these trackers need no session at all, and they work on
+ * the client thread, which is the only thread allowed to read client state.
+ *
+ * <p><b>Resolution.</b> A tracker is a root ({@code player}, {@code level}, {@code screen} or
+ * {@code entity:<networkId>}) plus a dot-separated path walked over it: a field declared anywhere
+ * up the type's hierarchy, or a no-argument getter named {@code getX}/{@code isX}/{@code x}. The
+ * root is resolved again every tick, so a tracker survives a world change; the path is re-walked
+ * each time too, because a field that stops resolving (a screen swapped for another type) must not
+ * take the whole tick down. The path is resolved once at registration as well, so a typo is
+ * rejected while the caller is still looking at the response rather than silently tracking
+ * nothing.
+ *
+ * <p><b>Value bookkeeping.</b> The comparison is {@link Objects#equals} against the previously
+ * sampled object, which is held between ticks so the event can carry the value it changed from. A
+ * value rewritten in place — the same object with its fields mutated — compares equal to itself and
+ * fires nothing, so track the value (a position, a health) rather than a mutable holder of it.
+ */
+public final class TickTracker {
+
+    private static final String entityPrefix = "entity:";
+
+    private final DebugEventLog events;
+
+    private final Map<String, Tracker> trackers = new LinkedHashMap<>();
+
+    TickTracker(DebugEventLog events) {
+        this.events = events;
+    }
+
+    /**
+     * Registers a tracker, evaluating it once so that an unknown root or an unresolvable path is
+     * rejected here.
+     *
+     * @return the tracker's descriptor, or {@link AgentErrors#badRequest}
+     */
+    public AgentResult add(String name, String root, String path) {
+        if (name.isBlank()) {
+            return AgentResult.error(AgentErrors.badRequest, "field 'name' is blank");
+        }
+        Object sampled;
+        try {
+            sampled = evaluate(root, path);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return AgentResult
+                    .error(AgentErrors.badRequest, "the tracker root or path does not resolve: " + describe(e));
+        }
+        synchronized (trackers) {
+            if (trackers.containsKey(name)) {
+                return AgentResult.error(AgentErrors.badRequest, "a tracker named '" + name + "' already exists");
+            }
+            Tracker tracker = new Tracker(name, root, path);
+            tracker.previous = sampled;
+            trackers.put(name, tracker);
+            return AgentResult.ok(descriptor(tracker));
+        }
+    }
+
+    /** Removes one tracker. */
+    public AgentResult remove(String name) {
+        synchronized (trackers) {
+            if (trackers.remove(name) == null) {
+                return AgentResult.error(AgentErrors.notFound, "no tracker named '" + name + "'");
+            }
+            JsonObject data = new JsonObject();
+            data.addProperty("name", name);
+            data.addProperty("removed", true);
+            return AgentResult.ok(data);
+        }
+    }
+
+    /** Every tracker with the value it last sampled, wrapped as {@code {tracks: [...]}}. */
+    public AgentResult tracks() {
+        JsonObject data = new JsonObject();
+        data.add("tracks", tracksArray());
+        return AgentResult.ok(data);
+    }
+
+    /** Every tracker with the value it last sampled. */
+    public JsonArray tracksArray() {
+        JsonArray list = new JsonArray();
+        synchronized (trackers) {
+            for (Tracker tracker : trackers.values()) {
+                list.add(descriptor(tracker));
+            }
+        }
+        return list;
+    }
+
+    /**
+     * One client tick: samples every tracker and records the ones whose value moved. A tracker
+     * whose root temporarily cannot be resolved — the level is unloading, the screen closed — keeps
+     * its last value and is simply skipped, so a tick that cannot read a value never turns into a
+     * spurious change event.
+     */
+    public void onTick() {
+        List<Tracker> snapshot;
+        synchronized (trackers) {
+            snapshot = List.copyOf(trackers.values());
+        }
+        for (Tracker tracker : snapshot) {
+            Object sampled;
+            try {
+                sampled = evaluate(tracker.root, tracker.path);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                continue;
+            }
+            if (Objects.equals(tracker.previous, sampled)) {
+                continue;
+            }
+            JsonObject payload = new JsonObject();
+            payload.addProperty("name", tracker.name);
+            payload.add("from", ValueRenderer.renderObject(tracker.previous));
+            payload.add("to", ValueRenderer.renderObject(sampled));
+            events.record(DebugEventLog.kindTrack, payload);
+            tracker.previous = sampled;
+        }
+    }
+
+    private static JsonObject descriptor(Tracker tracker) {
+        JsonObject json = new JsonObject();
+        json.addProperty("name", tracker.name);
+        json.addProperty("root", tracker.root);
+        json.addProperty("path", tracker.path);
+        json.add("last", ValueRenderer.renderObject(tracker.previous));
+        return json;
+    }
+
+    private static @Nullable Object evaluate(String root, String path) throws ReflectiveOperationException {
+        Object value = resolve(root);
+        if (path.isBlank()) {
+            return value;
+        }
+        for (String step : path.split("\\.")) {
+            if (step.isBlank()) {
+                throw new NoSuchFieldException("empty step in path '" + path + "'");
+            }
+            if (value == null) {
+                return null;
+            }
+            value = step(value, step);
+        }
+        return value;
+    }
+
+    private static @Nullable Object resolve(String root) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) {
+            throw new IllegalStateException("the Minecraft client is not running");
+        }
+        if ("player".equals(root)) {
+            return minecraft.player;
+        }
+        if ("level".equals(root)) {
+            return minecraft.level;
+        }
+        if ("screen".equals(root)) {
+            return minecraft.screen;
+        }
+        if (root.startsWith(entityPrefix)) {
+            int networkId;
+            try {
+                networkId = Integer.parseInt(root.substring(entityPrefix.length()).trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalStateException("the root '" + root + "' does not name an entity id");
+            }
+            Level level = minecraft.level;
+            return level == null ? null : level.getEntity(networkId);
+        }
+        throw new IllegalStateException(
+            "unknown root '" + root + "': expected player, level, screen or entity:<networkId>"
+        );
+    }
+
+    /**
+     * One path step: the field if any type up the hierarchy declares it, else a no-argument getter.
+     * Fields win over getters because a getter may compute a value where the field is the state.
+     */
+    private static @Nullable Object step(Object target, String name) throws ReflectiveOperationException {
+        Class<?> type = target.getClass();
+        for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
+            Field field = declaredField(owner, name);
+            if (field != null) {
+                field.setAccessible(true);
+                return field.get(target);
+            }
+        }
+        for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
+            for (String candidate : List.of(getter("get", name), getter("is", name), name)) {
+                Method method = declaredMethod(owner, candidate);
+                if (method != null && method.getParameterCount() == 0 && method.getReturnType() != void.class) {
+                    method.setAccessible(true);
+                    return method.invoke(target);
+                }
+            }
+        }
+        throw new NoSuchFieldException(name + " on " + type.getName());
+    }
+
+    private static String getter(String prefix, String name) {
+        return name.isEmpty() ? prefix : prefix + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+    }
+
+    private static @Nullable Field declaredField(Class<?> owner, String name) {
+        try {
+            return owner.getDeclaredField(name);
+        } catch (NoSuchFieldException ignored) {
+            return null;
+        }
+    }
+
+    private static @Nullable Method declaredMethod(Class<?> owner, String name) {
+        try {
+            return owner.getDeclaredMethod(name);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
+    private static String describe(Exception failure) {
+        String message = failure.getMessage();
+        return failure.getClass().getSimpleName() + (message == null ? "" : ": " + message);
+    }
+
+    /** One registered tracker: what it watches and the value it last saw. */
+    private static final class Tracker {
+
+        private final String name;
+        private final String root;
+        private final String path;
+        private @Nullable Object previous;
+
+        private Tracker(String name, String root, String path) {
+            this.name = name;
+            this.root = root;
+            this.path = path;
+        }
+    }
+}

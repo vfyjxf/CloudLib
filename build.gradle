@@ -105,6 +105,14 @@ neoForge {
             gameDirectory = project.file('runs/agent')
             systemProperty 'cloudlib.agent.server', 'true'
             systemProperty 'cloudlib.agent.port', project.findProperty('clAgentPort')?.toString() ?: '8790'
+            // The debug surface's JDI access and its JDWP listener; see the clientTests run in
+            // gradle/cloudlib-uitest.gradle for why the listener has to start with the JVM and why
+            // the port is handed to the mod in a system property. -PclDebugPort moves it.
+            def clAgentDebugPort = (project.findProperty('clDebugPort') ?: '8791').toString()
+            jvmArgument '--add-modules'
+            jvmArgument 'jdk.attach,jdk.jdi'
+            jvmArgument "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:${clAgentDebugPort}"
+            systemProperty 'cloudlib.debug.jdwpPort', clAgentDebugPort
         }
 
         configureEach {

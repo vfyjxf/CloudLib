@@ -41,7 +41,7 @@ curl -s -X POST "$BASE/picker/start" -d '{}'  # the user hovers and clicks
 curl -s "$BASE/picker/status"                # data.lastPick.route and history
 ```
 
-Seven `agenttools` scenarios: `agentService`, `agentHttp`, `agentHttpErrors`, `agentPicker`, `agentExport`, `agentWorld`, `devtoolsSnapshot`.
+`agenttools`: `agentService`, `agentHttp`, `agentHttpErrors`, `agentPicker`, `agentExport`, `agentWorld`, `devtoolsSnapshot`, `agentDebug`.
 
 ## Contracts & pitfalls
 
