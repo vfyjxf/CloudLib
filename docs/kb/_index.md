@@ -52,7 +52,7 @@ Each topic carries one H1 title and then seven parts in a fixed sequence. The se
 - Samples are cited with `<!-- sample:X#m -->` markers, each paired with one inline skeleton of at most 12 lines.
 - Reuse-first governs code as it does this set: a shared component has exactly one doc home, and a
   variant is an option row in that entry, never a parallel file — the code-side ladder lives in the
-  workspace `QWEN.md` (reuse-first rule).
+  workspace `AGENTS.md` (reuse-first rule).
 
 ## Gates
 

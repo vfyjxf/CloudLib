@@ -76,3 +76,11 @@ exactly one doc home, a variant is an option row in that entry and never a paral
 code-side ladder is pointed at the workspace `QWEN.md` reuse-first rule (the rule text itself stays
 in the workspace file, which must never be committed into this repo — only the pointer is here).
 No routing row, topic file, manifest entry or gate description changed.
+
+---
+
+## 2026-10-11 addendum — reuse-first pointer retargeted
+
+Appended, nothing above rewritten. The set-rule bullet's pointer now names the workspace
+`AGENTS.md`: the two per-tool rule files (`QWEN.md`, the old `.kimi-code/AGENTS.md`) were merged
+into one root `AGENTS.md`, which now hosts the reuse-first ladder. Rule text unchanged.
