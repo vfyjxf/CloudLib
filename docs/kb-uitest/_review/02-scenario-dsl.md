@@ -136,3 +136,39 @@ Verdict: unchanged — **trustworthy**.
 ## Probe outcome 2026-10-01 — CLOSED-BOOK BASELINE GREEN
 
 Third probe (fresh agent, KB-only reading): first-try compile 0 errors, run 1/1 scenarios 5/5 checks, callback proven via timeline record, zero forced guesses; every call anchored to a KB line. Attempts: 2 errors (world-step signatures, fixed + disambiguated vs the MpServerContext overload) -> 1 error (assertTree() arity, fixed with updateTreeGolden()) -> 0. Residual soft gaps recorded, not chased: timelineRecord shape shown only by example (05:38) while row 02:31 carries the bare name; BasicScreen.mainGroup() child geometry is implicit (worked, unstated in 02/13/14); "world-requiring scenario may default to shared with zero restarts" is derivable from 01 but never stated in 02. Full logs: /tmp/kb-uitest-probe/report{,2,3}.md (session-local).
+
+## Addendum 2026-10-11 — teardown is deferred; every ScenarioBuilder anchor re-synced
+
+**What.** Row 22 (`02-scenario-dsl.md:22`) now carries both cleanup shapes instead of one: `teardown`
+is deferred — its body runs at teardown time as plain statements, so a builder call inside it may not
+register a step — while `teardownServer` is define-time DSL, because server state only changes through
+the world steps' submit-and-repeat handshake. The pitfall at `:60` kept its clause
+(`Cleanup belongs in teardown/teardownServer`); only its anchor moved, `:151` → `:158`. The same edit
+re-synced every other `ScenarioBuilder.java` reference in the file, since the source change shifted
+every line after 150: row 21 `174,187` → `198,211`; row 24 `197-302` → `221-326`; row 25 `316,322,332`
+→ `340,346,356`; row 26 `342-438` → `366-459`; row 27 `441,455,475,498` → `465,479,499,522`; row 28
+`517-738` → `541-759`; row 29 `773-849` → `796-864`; row 30 `856,868,874,890,904,914-1006` →
+`879,891,897,913,927,937-1019`; row 31 `1015,1028,1054,1079,1104-1178` →
+`1038,1051,1077,1102,1127-1201`. Each new value was re-grepped: `teardown` 158, `teardownServer` 180,
+`step` 192, the index bases 51/53 (unmoved), and per row the declaration of the first and last method
+the row names. Rows 19/20/23/32-35 and pitfalls `:56,57,58,59` were re-checked and needed no change.
+
+**Why.** `ScenarioBuilder.teardown(Runnable)` used to hand its body straight to `inList`, i.e. it was
+evaluated as DSL at define time; the cleanup never ran and scenarios that passed a lambda silently
+registered nothing. It now wraps the body in a deferred step (`addTo`, `ScenarioBuilder.java:1234`) and
+asserts the body registered no step, throwing `IllegalStateException` when a builder call appears
+inside it. `teardownServer` deliberately keeps the define-time DSL semantics — its body's world steps
+*become* the server teardown steps, and plain statements would run on the client thread and touch
+nothing — so row 22 must distinguish the two rather than generalise "deferred". The javadoc growth
+(+7 at `teardown`) plus the new wrapper (+17 more before `teardownServer`) plus the extra `addTo`
+helper (+8) shifted the file by +24 from `teardownServer` through `embody` and +23 after it. Rows
+24-31 would otherwise have pointed at blank lines, `return this;`, `// endregion` and two `}`
+closers — the row-22 drift the task named was the visible end of a whole-file shift, not an isolated
+one.
+
+**Budget.** 8136 → 8180 bytes (limit 8192). Row 22's contract +97; line 7 −53 by dropping
+"— how every wait, gesture and handshake is spelled", a restatement of the repeat rule the pitfall at
+`:56` owns (the 2026-10-01 pass trimmed the same line for the same reason); the eleven anchor swaps are
+byte-neutral. No fact moved out of the file: the only deletions are that one restated clause and no
+other text. Verified by `python3 docs/kb-uitest/tools/kb_check.py` → `PASS — 12 topic files, 0
+failures, 0 warnings` and `stat -f%z docs/kb-uitest/02-scenario-dsl.md` → 8180.

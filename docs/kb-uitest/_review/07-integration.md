@@ -129,3 +129,26 @@ Budget: the new facts took the file to 8613 B, so the minimal example lost its
 `.action(... contentLines ...)` line and its screenshot step (both probes stay in the quick-reference
 rows) and four prose clauses were compressed — 8076 B, `kb_check.py` PASS 7 files, 0 failures,
 0 warnings. Root coverage was deliberately left alone; see the `_index` addendum.
+
+## Addendum 2026-10-09 — the agent debug run joins the gradle-surfaces row
+
+The repo gained a further dev-only harness run, `agentClient` (`runAgentClient`), and 07's
+quick-reference `gradle surfaces` row now carries it: a plain client into `runs/agent`, port from
+`-PclAgentPort`, which loads the dev-only harness mod like the other harness runs. That is the same
+row's "how a run starts" claim, so no new section and no new row was needed. Anchors opened against
+`build.gradle`: `:103` is the `agentClient {` declaration, `:105` its `runs/agent` gameDirectory,
+`:107` the `cloudlib.agent.port` property fed by `-PclAgentPort`; `:153` is the `harnessRuns` set
+(`clientTests`, `mpServer`, `mpClientA`, `mpClientB`, `gameTestServer`, `agentClient`) and `:157`
+the `loadedMods` wiring that adds `cloudlibuitest` for any run in it. The HTTP endpoints, picker and
+MCP adapter stay owned by 08-agent-debug-tools.md and are not restated here.
+
+Budget: the addition cost 125 B over 8076 B — exactly the 8192 cap — so three fact-preserving
+tightenings funded it: the row's `verifyUiTest`/`verifyMpTest` claim lost "are fail-closed
+finalizers reading" for "fail closed on" (same claim, `report.json` anchor intact), and pitfalls 1
+and 3 lost a leading "and" before their closing `check`/`build` clause (now `;`). Result 8184 B,
+8 B headroom; `kb_check.py` PASS 8 topic files, 0 failures, 0 warnings.
+
+Still open from the first pass: `build.gradle:80` is cited for all three of
+`runClientTests`/`runMpTest`/`runGameTestServer` but declares only `gameTestServer`; this change
+adds precise anchors for `agentClient` alone, so that under-citation remains unfunded.
+The README's new "Agent debug tools" section is outside this KB set and is not covered here.

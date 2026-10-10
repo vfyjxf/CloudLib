@@ -9,6 +9,7 @@ import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.client.Minecraft;
@@ -28,6 +29,9 @@ import static dev.vfyjxf.cloudlib.api.ui.effect.UIEffects.scrollable;
  */
 final class WidgetTreeView extends WidgetGroup<Widget> {
 
+    /** Hit-box and draw edge of the per-row expand arrow; the sprite is 10x10. */
+    private static final int arrowSize = 10;
+
     private final DebugOverlayImpl overlay;
     private final ScrollState scrollState;
     private final Set<Widget> expanded = new HashSet<>();
@@ -40,10 +44,15 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
 
     WidgetTreeView(DebugOverlayImpl overlay) {
         this.overlay = overlay;
-        useStyle(UIStyle.of(UIStyles.flexColumn(), UIStyles.padding(4, 7, 0, 0)));
+        useStyle(
+            UIStyle.of(
+                UIStyles.flexColumn(),
+                UIStyles.padding(DebugTheme.padWindow, DebugTheme.padWindow, 0, DebugTheme.padWindow)
+            )
+        );
         scrollState = ScrollState.create(ScrollDirection.vertical).scrollSpeed(14).smooth(true).smoothSpeed(0.4f)
-                .scrollbarWidth(7).viewportInset(4, 7, 0, 0).trackTexture(Textures.scrollTrack)
-                .thumbTexture(Textures.scrollbarVertical);
+                .scrollbarWidth(7).viewportInset(DebugTheme.padWindow, DebugTheme.padWindow, 0, DebugTheme.padWindow)
+                .trackTexture(Textures.scrollTrack).thumbTexture(Textures.scrollbarVertical);
         useEffect(scrollable(scrollState));
         setTickable(true);
     }
@@ -186,8 +195,8 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
 
             onMouseClicked((input, context) -> {
                 double localX = input.mouseRelative(this).x;
-                int arrowLeft = depth * DebugTheme.rowIndent;
-                if (hasChildren && localX >= arrowLeft && localX <= arrowLeft + DebugTheme.rowIndent) {
+                int arrowX = arrowLeft();
+                if (hasChildren && localX >= arrowX && localX <= arrowX + arrowSize) {
                     toggleExpanded(node);
                 } else {
                     overlay.select(node);
@@ -209,42 +218,80 @@ final class WidgetTreeView extends WidgetGroup<Widget> {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             int h = height();
             if (isSelected) {
-                canvas.fill(0, 0, width(), h, DebugTheme.rowSelectedBg);
-                canvas.fill(0, 0, 2, h, DebugTheme.accent);
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.accentVar), 0x26));
+                canvas.fill(0, 0, 2, h, DebugTheme.ink(style(), DebugTheme.accentVar));
             } else if (hovered) {
-                canvas.fill(0, 0, width(), h, DebugTheme.rowHoverBg);
+                canvas.fill(0, 0, width(), h, DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.accentVar), 0x14));
             }
 
-            // indent guides, aligned with the arrow centers of ancestor rows
+            // indent guides, each aligned with the arrow centre of the ancestor row it belongs to
             for (int d = 1; d <= depth; d++) {
                 int guideX = d * DebugTheme.rowIndent - DebugTheme.rowIndent / 2;
-                canvas.fill(guideX, 0, 1, h, DebugTheme.indentGuide);
+                canvas.fill(guideX, 0, 1, h, DebugTheme.ink(style(), DebugTheme.panelBorderVar));
             }
 
             var font = Minecraft.getInstance().font;
-            int textY = (h - font.lineHeight) / 2 + 1;
-            int x = depth * DebugTheme.rowIndent + 1;
+            int textY = DebugTheme.textY(h, font.lineHeight);
+            int x = (depth + 1) * DebugTheme.rowIndent;
             if (hasChildren) {
-                var icon = isExpanded ? Textures.arrowDown : Textures.arrowRight;
-                int iconY = (h - 10) / 2;
-                canvas.color(DebugTheme.textDim).texture(icon, x, iconY, 10, 10).resetColor();
+                int arrowX = arrowLeft();
+                int arrowY = (h - arrowSize) / 2;
+                int arrowColor = hovered || isSelected
+                        ? DebugTheme.ink(style(), DebugTheme.accentVar)
+                        : DebugTheme.ink(style(), DebugTheme.textDimVar);
+                VisualTexture arrow = style().var(isExpanded ? DebugTheme.arrowDownVar : DebugTheme.arrowRightVar);
+                if (arrow != null && !arrow.isEmpty()) {
+                    canvas.color(arrowColor);
+                    canvas.texture(arrow, arrowX, arrowY, arrowSize, arrowSize);
+                    canvas.resetColor();
+                } else {
+                    // theme declares no arrow sprite: draw a small solid triangle in its place
+                    drawFallbackArrow(canvas, isExpanded, arrowX, arrowY, arrowSize, arrowColor);
+                }
             }
-            x += DebugTheme.rowIndent;
 
-            int nameColor = node.visible() ? DebugTheme.text : DebugTheme.textDim;
+            int nameColor = node.visible()
+                    ? DebugTheme.ink(style(), DebugTheme.textVar)
+                    : DebugTheme.ink(style(), DebugTheme.textFaintVar);
             String name = node.inspectionTypeName();
             canvas.drawString(name, x, textY, nameColor, false);
             x += font.width(name);
 
             Object key = node.key();
             if (key != null) {
-                String keyText = "#" + key;
-                canvas.drawString(keyText, x, textY, DebugTheme.accent, false);
-                x += font.width(keyText);
+                canvas.drawString("#" + key, x + 4, textY, DebugTheme.ink(style(), DebugTheme.accentVar), false);
             }
 
             String size = node.width() + "×" + node.height();
-            canvas.drawString(size, x + 6, textY, DebugTheme.textDim, false);
+            canvas.drawString(
+                size,
+                width() - 6 - font.width(size),
+                textY,
+                DebugTheme.ink(style(), DebugTheme.textFaintVar),
+                false
+            );
+        }
+
+        /** Left edge of the row's expand arrow, centred in the row's indent column. */
+        private int arrowLeft() {
+            return depth * DebugTheme.rowIndent + (DebugTheme.rowIndent - arrowSize) / 2;
+        }
+
+        /**
+         * A solid triangle painted in {@code size}px bands, used only when the theme
+         * declares no {@code --icon-arrow-*} sprite: down-pointing while expanded,
+         * right-pointing while collapsed, filling the same box the sprite would.
+         */
+        private static void drawFallbackArrow(SceneCanvas canvas, boolean expanded, int x, int y, int size, int color) {
+            int steps = size / 2;
+            for (int step = 0; step < steps; step++) {
+                int span = size - 2 * step;
+                if (expanded) {
+                    canvas.fill(x + step, y + step * 2, span, 2, color);
+                } else {
+                    canvas.fill(x + step * 2, y + step, 2, span, color);
+                }
+            }
         }
     }
 }

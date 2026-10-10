@@ -30,6 +30,7 @@ public final class CloudLibUiTest {
     public CloudLibUiTest(Dist dist) {
         if (dist.isClient()) {
             NeoForge.EVENT_BUS.addListener(CloudLibUiTestCommands::register);
+            NeoForge.EVENT_BUS.addListener(CloudLibAgentCommands::register);
         }
     }
 }

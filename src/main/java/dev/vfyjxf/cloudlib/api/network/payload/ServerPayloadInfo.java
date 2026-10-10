@@ -23,6 +23,10 @@ public record ServerPayloadInfo<T extends ServerboundPayload>(
     public IPayloadHandler<T> handler() {
         return (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
+                PayloadTaps.PayloadTap tap = PayloadTaps.get();
+                if (tap != null) {
+                    tap.onPayload(PayloadTaps.Direction.serverbound, type(), payload);
+                }
                 payload.handle(context, player);
             } else throw new IllegalStateException("Serverbound payload can only be handled by a server player");
         };

@@ -21,7 +21,13 @@ public record ClientPayloadInfo<T extends ClientboundPayload>(
     }
 
     public IPayloadHandler<T> handler() {
-        return (payload, context) -> payload.handle(context, context.player());
+        return (payload, context) -> {
+            PayloadTaps.PayloadTap tap = PayloadTaps.get();
+            if (tap != null) {
+                tap.onPayload(PayloadTaps.Direction.clientbound, type(), payload);
+            }
+            payload.handle(context, context.player());
+        };
     }
 
     public void registerPlay(PayloadRegistrar registrar) {

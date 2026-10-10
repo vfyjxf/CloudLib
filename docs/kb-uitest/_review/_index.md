@@ -104,3 +104,36 @@ The rest of the page needed no change:
 
 Byte accounting: 6171 → **6216** (+45). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 7 topic files,
 0 failures / 0 warnings.
+
+
+## Addendum 2026-10-05 — the routing table gained an eighth row
+
+The agent debug tooling (HTTP service, in-game picker, MCP adapter) landed as its own topic,
+`08-agent-debug-tools.md`, so this page's routing table now carries eight rows and the checker's
+density/duplication/scenario rules run over eight topic files instead of seven. The page text needed
+no other change: it states no display formula, no per-file count in prose, and its "Quality gates"
+constants (8192 B, 15 %, 8-word shingles, four roots) are untouched. `_manifest.yaml` gained the
+`dev.vfyjxf.cloudlib.uitest.agent` and `dev.vfyjxf.cloudlib.uitest.scenarios.agent` entries the new
+packages require and now maps `dev.vfyjxf.cloudlib.uitest` to both `07-integration.md` and
+`08-agent-debug-tools.md`, because `CloudLibAgentCommands` belongs to the agent surface.
+
+Byte accounting: 8233 → **9281** (+1048). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 8 topic
+files, 0 failures / 0 warnings. The new topic reports its own audit in `_review/08-agent-debug-tools.md`.
+
+## Addendum 2026-10-10 — the eleventh topic
+
+The routing table gained one row — "Agent dataflow observation: the `/net` payload taps, the
+`/expose` session introspection and change ring, `/ui/snapshot` + `/ui/diff`, and the
+`AgentRoutesProvider` route SPI" — pointing at the new `11-agent-dataflow.md`. `_manifest.yaml`
+gained the three namespace packages (`dev.vfyjxf.cloudlib.uitest.agent.net`, `.expose`, `.snapshot`,
+all mapped to 11) plus one assignment comment; existing entries are unchanged. No rule, gate or
+format statement moved. `kb_check.py` → PASS, 11 topic files, 0 failures, 0 warnings.
+
+## Addendum 2026-10-10 — the twelfth topic
+
+The routing table gained one row — "Agent JVM evaluation and advanced breakpoints: conditional and
+logging breakpoints, exception breakpoints, and the two-tier `/debug/eval` evaluator" — pointing at
+the new `12-agent-jvm-eval.md`. `_manifest.yaml` gained the `agent.eval` package mapping (→ 12) and
+extended `agent.debug` to `09,12`; existing entries are unchanged. 09 gained a See-also pointer by
+byte swap (its own addendum has the accounting); 10 gained four question-table rows. `kb_check.py`
+result is recorded below once the `cloudlib.agentDebugAdvanced` scenario lands (12 cites it).

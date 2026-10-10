@@ -8,11 +8,12 @@ import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
+import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
-import dev.vfyjxf.cloudlib.ui.widget.LabelWidget;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.geometry.FloatSize;
@@ -37,21 +38,41 @@ import java.util.regex.Pattern;
 import static dev.vfyjxf.cloudlib.api.ui.effect.UIEffects.scrollable;
 
 /**
- * DevTools-style details panel for the selected widget: a header, a filter
- * field, a box-model layout section, and the inspected properties grouped by
- * category. Long values wrap instead of truncating; values refresh once per
- * second while open.
+ * DevTools-style details panel for the selected widget: a selection summary
+ * card, a filter field, and the inspected properties grouped by category —
+ * each group a raised card on the {@link DebugTheme} 4px grid, with the
+ * box-model diagram heading the layout group. Long values wrap instead of
+ * truncating; values refresh once per second while open.
  */
 final class WidgetDetailsView extends WidgetGroup<Widget> {
 
-    private static final int propPadLeft = 6;
+    /** Name column width, shared by every property row so values line up across cards. */
     private static final int propNameWidth = 120;
+    /** Distance from the name column to the value column. */
+    private static final int valueGap = 8;
+    /** Right margin kept clear after a wrapped value. */
+    private static final int valuePadRight = 8;
+    /** The 4px grid step: card-to-card gap and a property row's vertical breathing room. */
+    private static final int grid = 4;
     private static final int propLineHeight = 12;
+
+    /** Height of one line box inside the selection summary card. */
+    private static final int summaryLineHeight = 12;
+    private static final int summaryHeight = 2 * DebugTheme.padCard + 2 * summaryLineHeight + grid;
+
+    private static final int filterRowHeight = 20;
+    private static final int filterFieldHeight = 18;
+    /** Left gutter kept clear for the magnifier, ahead of the field's own text padding. */
+    private static final int searchIconInset = 20;
+    /** Recessed plate behind the filter field, darker than the panel it sits on. */
+    private static final int filterFill = 0x66000000;
+
+    private static final String crumbSeparator = " › ";
     private static final Pattern number = Pattern.compile("-?\\d+(\\.\\d+)?");
 
     private final DebugOverlayImpl overlay;
-    private final LabelWidget header;
-    private final TextFieldWidget filterField;
+    private final SummaryCard summary;
+    private final FilterRow filterRow;
     private final WidgetGroup<Widget> list;
     private @Nullable Widget target;
     private int tickCounter;
@@ -59,27 +80,30 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
 
     WidgetDetailsView(DebugOverlayImpl overlay) {
         this.overlay = overlay;
-        useStyle(UIStyle.of(UIStyles.flexColumn(), UIStyles.padding(4, 0, 0, 0), UIStyles.rowGap(2)));
-
-        header = LabelWidget.of("No selection").setColor(DebugTheme.textDim).setShadow(false);
-        header.useStyle(
-            UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.heightOf(16), UIStyles.flexShrink(0))
+        useStyle(
+            UIStyle.of(
+                UIStyles.flexColumn(),
+                UIStyles.padding(0, DebugTheme.padWindow, 0, DebugTheme.padWindow),
+                UIStyles.rowGap(grid)
+            )
         );
-        addWidget(header);
 
-        filterField = TextFieldWidget.create().setPlaceholder("Filter properties").setTextColor(DebugTheme.text)
-                .setPlaceholderColor(DebugTheme.textDim);
-        filterField.setBackgroundTexture(Textures.inset);
-        filterField.setBorderTexture(new ColorTexture(0x00000000));
-        filterField.useStyle(
-            UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.heightOf(18), UIStyles.flexShrink(0))
+        summary = new SummaryCard();
+        summary.useStyle(
+            UIStyle.of(
+                UIStyles.widthOf(TaffyDimension.percent(1)),
+                UIStyles.heightOf(summaryHeight),
+                UIStyles.flexShrink(0)
+            )
         );
-        filterField.onTextChanged(text -> scheduleRebuild());
-        addWidget(filterField);
+        addWidget(summary);
+
+        filterRow = new FilterRow();
+        addWidget(filterRow);
 
         var listScroll = ScrollState.create(ScrollDirection.vertical).scrollSpeed(14).smooth(true).smoothSpeed(0.4f)
-                .scrollbarWidth(7).viewportInset(0, 7, 0, 0).trackTexture(Textures.scrollTrack)
-                .thumbTexture(Textures.scrollbarVertical);
+                .scrollbarWidth(DebugTheme.padWindow).viewportInset(0, DebugTheme.padWindow, 0, DebugTheme.padWindow)
+                .trackTexture(Textures.scrollTrack).thumbTexture(Textures.scrollbarVertical);
         list = new WidgetGroup<>();
         list.useStyle(
             UIStyle.of(
@@ -87,7 +111,8 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 UIStyles.widthOf(TaffyDimension.percent(1)),
                 UIStyles.flexGrow(1),
                 UIStyles.minHeight(0),
-                UIStyles.padding(0, 7, 0, 0)
+                UIStyles.padding(0, DebugTheme.padWindow, 0, DebugTheme.padWindow),
+                UIStyles.rowGap(grid)
             )
         );
         list.useEffect(scrollable(listScroll));
@@ -128,26 +153,22 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     private void rebuild() {
         list.clear();
         if (target == null || !target.lifecycle().mounted()) {
-            header.setText("No selection");
-            header.setColor(DebugTheme.textDim);
+            summary.clear();
             return;
         }
 
-        String title = target.inspectionTypeName();
-        if (target.key() != null) title += "#" + target.key();
-        title += "   " + target.width() + " × " + target.height();
-        header.setText(title);
-        header.setColor(DebugTheme.text);
+        summary.set(target);
 
         var collector = InspectionInfoCollector.from(target);
-        String filter = filterField.text().toLowerCase(Locale.ROOT).trim();
+        String filter = filterRow.field().text().toLowerCase(Locale.ROOT).trim();
 
         // Box-model layout section — replaces the raw "layout" property category
         if (filter.isEmpty()) {
-            list.addWidget(new SectionHeader(InspectionProperty.categoryLayout));
-            list.addWidget(new BoxModelView(target));
+            Card card = new Card();
+            card.addWidget(new SectionHeader(InspectionProperty.categoryLayout));
+            card.addWidget(new BoxModelView(target));
             Pos abs = target.absolutePos();
-            list.addWidget(
+            card.addWidget(
                 new PropRow(
                     new InspectionProperty(
                         "position",
@@ -157,7 +178,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     )
                 )
             );
-            list.addWidget(
+            card.addWidget(
                 new PropRow(
                     new InspectionProperty(
                         "size",
@@ -167,6 +188,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     )
                 )
             );
+            list.addWidget(card);
         }
 
         List<String> categories = new ArrayList<>(collector.getCategories().toList());
@@ -182,10 +204,12 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             }
             if (props.isEmpty()) continue;
 
-            list.addWidget(new SectionHeader(category));
+            Card card = new Card();
+            card.addWidget(new SectionHeader(category));
             for (var prop : props) {
-                list.addWidget(new PropRow(prop));
+                card.addWidget(new PropRow(prop));
             }
+            list.addWidget(card);
         }
     }
 
@@ -204,14 +228,30 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                 || prop.value().toLowerCase(Locale.ROOT).contains(filter);
     }
 
-    private static int valueColor(InspectionProperty prop) {
-        if (!prop.isNonDefault()) return DebugTheme.propValueDefault;
+    /**
+     * The value ink: strings, numbers and booleans take their own hue, every
+     * other value — including a non-default one — reads as secondary text.
+     */
+    private static int valueColor(StyleContext style, InspectionProperty prop) {
+        if (!prop.isNonDefault()) return DebugTheme.ink(style, DebugTheme.textDimVar);
         String value = prop.value();
-        if (value.startsWith("\"")) return DebugTheme.propValueString;
-        if (value.equals("true") || value.equals("false")) return DebugTheme.propValueBool;
-        if (value.equals("null")) return DebugTheme.propValueDefault;
-        if (number.matcher(value).matches()) return DebugTheme.propValueNumber;
-        return DebugTheme.text;
+        if (value.startsWith("\"")) return DebugTheme.ink(style, DebugTheme.valueStringVar);
+        if (value.equals("true") || value.equals("false")) return DebugTheme.ink(style, DebugTheme.valueBoolVar);
+        if (value.equals("null")) return DebugTheme.ink(style, DebugTheme.textDimVar);
+        if (number.matcher(value).matches()) return DebugTheme.ink(style, DebugTheme.valueNumberVar);
+        return DebugTheme.ink(style, DebugTheme.textDimVar);
+    }
+
+    /** Clips {@code text} to {@code maxWidth} pixels, marking the cut with a trailing ellipsis. */
+    private static String truncate(Font font, String text, int maxWidth) {
+        if (maxWidth <= 0) return "";
+        if (font.width(text) <= maxWidth) return text;
+        int ellipsis = font.width("…");
+        int end = text.length();
+        while (end > 0 && font.width(text.substring(0, end)) + ellipsis > maxWidth) {
+            end--;
+        }
+        return text.substring(0, end) + "…";
     }
 
     private static List<FormattedCharSequence> wrap(String text, int width) {
@@ -239,6 +279,189 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
     // endregion
 
     /**
+     * The selection summary: type name, key and size on the first line, the
+     * object-identity breadcrumb on the second, over a raised card. With no
+     * selection the card gives way to a centred empty-state hint.
+     */
+    private static final class SummaryCard extends Widget {
+
+        private @Nullable String typeName;
+        private @Nullable String key;
+        private int targetWidth;
+        private int targetHeight;
+        private String crumb = "";
+
+        SummaryCard() {
+            useStyle(UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.flexShrink(0)));
+        }
+
+        void set(Widget widget) {
+            typeName = widget.inspectionTypeName();
+            key = widget.key() == null ? null : String.valueOf(widget.key());
+            targetWidth = widget.width();
+            targetHeight = widget.height();
+            crumb = breadcrumb(widget);
+        }
+
+        void clear() {
+            typeName = null;
+            key = null;
+            crumb = "";
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            var font = Minecraft.getInstance().font;
+            int w = width();
+            int h = height();
+            if (typeName == null) {
+                String empty = "No selection";
+                canvas.drawString(
+                    empty,
+                    (w - font.width(empty)) / 2,
+                    DebugTheme.textY(h, font.lineHeight),
+                    DebugTheme.ink(style(), DebugTheme.textFaintVar),
+                    false
+                );
+                return;
+            }
+
+            VisualTexture panel = style().var(DebugTheme.flatTextureVar);
+            if (panel != null) {
+                canvas.texture(panel, 0, 0, w, h);
+            }
+
+            int left = DebugTheme.padCard;
+            int right = w - DebugTheme.padCard;
+            int titleY = DebugTheme.padCard + DebugTheme.textY(summaryLineHeight, font.lineHeight);
+            int crumbY = titleY + summaryLineHeight + grid;
+
+            String size = targetWidth + " × " + targetHeight;
+            int sizeX = right - font.width(size);
+            canvas.drawString(size, sizeX, titleY, DebugTheme.ink(style(), DebugTheme.textFaintVar), false);
+
+            String keyText = key == null ? "" : " #" + key;
+            int available = sizeX - grid - left;
+            String name = truncate(font, typeName, Math.max(0, available - font.width(keyText)));
+            if (!keyText.isEmpty() && font.width(name) + font.width(keyText) > available) {
+                keyText = truncate(font, keyText, available - font.width(name));
+            }
+            canvas.drawString(name, left, titleY, DebugTheme.ink(style(), DebugTheme.textVar), false);
+            if (!keyText.isEmpty()) {
+                canvas.drawString(
+                    keyText,
+                    left + font.width(name),
+                    titleY,
+                    DebugTheme.ink(style(), DebugTheme.accentVar),
+                    false
+                );
+            }
+
+            canvas.drawString(
+                truncate(font, crumb, right - left),
+                left,
+                crumbY,
+                DebugTheme.ink(style(), DebugTheme.textFaintVar),
+                false
+            );
+        }
+
+        /** The root-to-leaf type-name chain of the widget's object-identity path. */
+        private static String breadcrumb(Widget target) {
+            StringBuilder path = new StringBuilder();
+            for (Widget node : target.path()) {
+                if (path.length() > 0) path.append(crumbSeparator);
+                path.append(node.inspectionTypeName());
+            }
+            return path.toString();
+        }
+    }
+
+    /**
+     * The property filter: a recessed plate holding the text field, with the
+     * magnifier drawn in the left gutter the field's padding is held clear of.
+     * The plate is painted here so the field itself draws no background or
+     * border.
+     */
+    private static final class FilterRow extends WidgetGroup<Widget> {
+
+        private final TextFieldWidget field;
+
+        FilterRow() {
+            useStyle(
+                UIStyle.of(
+                    UIStyles.flexRow(),
+                    UIStyles.alignItemsCenter(),
+                    UIStyles.widthOf(TaffyDimension.percent(1)),
+                    UIStyles.heightOf(filterRowHeight),
+                    UIStyles.flexShrink(0),
+                    UIStyles.padding(0, 6, 0, searchIconInset)
+                )
+            );
+            // the field caches its inks, so both are read once here — before any
+            // theme reaches this node, which yields the lenses' code fallback
+            field = TextFieldWidget.create().setPlaceholder("Filter properties")
+                    .setTextColor(DebugTheme.ink(style(), DebugTheme.textVar))
+                    .setPlaceholderColor(DebugTheme.ink(style(), DebugTheme.textFaintVar));
+            field.setBackgroundTexture(new ColorTexture(0x00000000));
+            field.setBorderTexture(new ColorTexture(0x00000000));
+            field.useStyle(
+                UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.heightOf(filterFieldHeight))
+            );
+            addWidget(field);
+        }
+
+        TextFieldWidget field() {
+            return field;
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            VisualTexture inset = style().var(DebugTheme.insetTextureVar);
+            if (inset != null) {
+                canvas.texture(inset, 0, 0, width(), height());
+            } else {
+                canvas.fill(0, 0, width(), height(), filterFill);
+            }
+            canvas.strokeRect(0, 0, width(), height(), DebugTheme.ink(style(), DebugTheme.panelBorderVar));
+            DevIcons.draw(
+                DevIcons.Icon.search,
+                canvas,
+                6,
+                (height() - DebugTheme.devIconSize) / 2,
+                DebugTheme.devIconSize,
+                DebugTheme.ink(style(), DebugTheme.textFaintVar)
+            );
+        }
+    }
+
+    /**
+     * One inspector group: a raised card whose own padding indents the section
+     * header and every property row inside it.
+     */
+    private static final class Card extends WidgetGroup<Widget> {
+
+        Card() {
+            useStyle(
+                UIStyle.of(
+                    UIStyles.flexColumn(),
+                    UIStyles.widthOf(TaffyDimension.percent(1)),
+                    UIStyles.flexShrink(0),
+                    UIStyles.padding(DebugTheme.padCard)
+                )
+            );
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            VisualTexture panel = style().var(DebugTheme.flatTextureVar);
+            if (panel != null) {
+                canvas.texture(panel, 0, 0, width(), height());
+            }
+        }
+    }
+
+    /**
      * A category section title: small colored label with a hairline running
      * to the right edge.
      */
@@ -260,11 +483,22 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             var font = Minecraft.getInstance().font;
-            int textY = (height() - font.lineHeight) / 2 + 1;
-            canvas.drawString(title, propPadLeft, textY, DebugTheme.category, false);
-            int lineX = propPadLeft + font.width(title) + 6;
-            if (lineX < width() - 4) {
-                canvas.fill(lineX, height() / 2, width() - 4 - lineX, 1, DebugTheme.sectionLine);
+            canvas.drawString(
+                title,
+                0,
+                DebugTheme.textY(height(), font.lineHeight),
+                DebugTheme.ink(style(), DebugTheme.sectionLabelVar),
+                false
+            );
+            int lineX = font.width(title) + 6;
+            if (lineX < width()) {
+                canvas.fill(
+                    lineX,
+                    height() / 2,
+                    width() - lineX,
+                    1,
+                    DebugTheme.ink(style(), DebugTheme.panelBorderVar)
+                );
             }
         }
     }
@@ -284,9 +518,9 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             useStyle(UIStyle.of(UIStyles.widthOf(TaffyDimension.percent(1)), UIStyles.flexShrink(0)));
             onMount((scene, context, handle) -> scene.layoutTree().setMeasureFunc(nodeId(), (known, available) -> {
                 float w = available.width.unwrapOr(240);
-                int valueWidth = (int) w - propPadLeft - propNameWidth - 12;
+                int valueWidth = (int) w - propNameWidth - valueGap - valuePadRight;
                 int lines = wrap(prop.value(), valueWidth).size();
-                return new FloatSize(w, lines * propLineHeight + 4);
+                return new FloatSize(w, lines * propLineHeight + grid);
             }));
             onMouseEnter((mouseX, mouseY, context) -> hovered = true);
             onMouseLeave((mouseX, mouseY, context) -> hovered = false);
@@ -295,23 +529,26 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             if (hovered) {
-                canvas.fill(0, 0, width(), height(), DebugTheme.rowHoverBg);
+                canvas.fill(
+                    0,
+                    0,
+                    width(),
+                    height(),
+                    DebugTheme.wash(DebugTheme.ink(style(), DebugTheme.hoverVar), 0x14)
+                );
             }
             var font = Minecraft.getInstance().font;
-            int y = 2;
+            int y = DebugTheme.textY(propLineHeight, font.lineHeight);
 
             String name = prop.name() + ":";
             if (font.width(name) > propNameWidth) {
-                while (name.length() > 1 && font.width(name + "…") > propNameWidth) {
-                    name = name.substring(0, name.length() - 1);
-                }
-                name += "…";
+                name = truncate(font, name, propNameWidth);
             }
-            canvas.drawString(name, propPadLeft, y, DebugTheme.propName, false);
+            canvas.drawString(name, 0, y, DebugTheme.ink(style(), DebugTheme.textDimVar), false);
 
-            int valueX = propPadLeft + propNameWidth + 8;
-            int valueWidth = width() - valueX - 4;
-            int color = valueColor(prop);
+            int valueX = propNameWidth + valueGap;
+            int valueWidth = width() - valueX - valuePadRight;
+            int color = valueColor(style(), prop);
             for (FormattedCharSequence line : wrap(prop.value(), valueWidth)) {
                 canvas.text(line, valueX, y, color, false);
                 y += propLineHeight;
@@ -337,7 +574,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
                     UIStyles.widthOf(TaffyDimension.percent(1)),
                     UIStyles.heightOf(height),
                     UIStyles.flexShrink(0),
-                    UIStyles.margin(0, 3, 0, 3)
+                    UIStyles.margin(grid, 0, grid, 0)
                 )
             );
         }
@@ -360,11 +597,18 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             FloatRect border = layout != null && layout.border() != null ? layout.border() : FloatRect.ZERO;
             FloatRect padding = layout != null && layout.padding() != null ? layout.padding() : FloatRect.ZERO;
 
+            // flat bands: one concentric fill per layer, hairline at every boundary,
+            // and the outer edge stroked over the lot
             int b = DebugTheme.bmBand;
+            int hairline = DebugTheme.ink(style(), DebugTheme.panelBorderVar);
             canvas.fill(0, 0, w, h, DebugTheme.bmMargin);
             canvas.fill(b, b, w - 2 * b, h - 2 * b, DebugTheme.bmBorder);
             canvas.fill(2 * b, 2 * b, w - 4 * b, h - 4 * b, DebugTheme.bmPadding);
             canvas.fill(3 * b, 3 * b, w - 6 * b, h - 6 * b, DebugTheme.bmContent);
+            canvas.strokeRect(b, b, w - 2 * b, h - 2 * b, hairline);
+            canvas.strokeRect(2 * b, 2 * b, w - 4 * b, h - 4 * b, hairline);
+            canvas.strokeRect(3 * b, 3 * b, w - 6 * b, h - 6 * b, hairline);
+            canvas.strokeRect(0, 0, w, h, hairline);
 
             var font = Minecraft.getInstance().font;
             // per-side band values; top/bottom centered horizontally, left/right centered in the band
@@ -395,8 +639,8 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             canvas.drawString(
                 size,
                 Math.max(3 * b + 1, (w - tw) / 2),
-                (h - font.lineHeight) / 2 + 1,
-                DebugTheme.bmText,
+                DebugTheme.textY(h, font.lineHeight),
+                DebugTheme.ink(style(), DebugTheme.textVar),
                 false
             );
         }
@@ -419,7 +663,7 @@ final class WidgetDetailsView extends WidgetGroup<Widget> {
             canvas.drawString(
                 text,
                 bandLeft + (DebugTheme.bmBand - textW) / 2,
-                (height() - font.lineHeight) / 2 + 1,
+                DebugTheme.textY(height(), font.lineHeight),
                 DebugTheme.bmText,
                 false
             );

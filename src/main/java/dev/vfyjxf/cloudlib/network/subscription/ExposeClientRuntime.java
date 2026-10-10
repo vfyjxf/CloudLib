@@ -22,6 +22,7 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -148,6 +149,70 @@ public final class ExposeClientRuntime {
     public <S> @Nullable ExposeSession sessionOrNull(ExposeSubject<S> subject) {
         Checks.checkNotNull(subject, "subject");
         return sessions.get(SubjectKey.of(subject));
+    }
+
+    /**
+     * A read-only snapshot of every session this client currently holds, for the agent debug
+     * surface's {@code /expose/sessions} route.
+     * <p>
+     * Observation only: reading it creates, drops and mutates nothing, and each {@link
+     * ExposeSessionInfo} is a copy taken at that moment rather than a live view. It is meant for a
+     * poller on the client thread and at most once per client tick — a session's state only moves when
+     * a frame is applied or an ask goes out, so asking faster learns nothing new and nibbles at the
+     * frame budget.
+     *
+     * @return one snapshot per held session, in the order this client created them
+     */
+    @ApiStatus.Internal
+    public List<ExposeSessionInfo> sessionInfos() {
+        List<ExposeSessionInfo> infos = new ArrayList<>(sessions.size());
+        for (RuntimeExposeSession session : sessions.values()) {
+            ExposeSubject<?> subject = session.subject();
+            infos.add(
+                new ExposeSessionInfo(
+                    session,
+                    subject.kind().id(),
+                    String.valueOf(subject.locator()),
+                    session.state().name(),
+                    session.generation(),
+                    session.wantedIds(),
+                    session.grantedIds()
+                )
+            );
+        }
+        return List.copyOf(infos);
+    }
+
+    /**
+     * One session as the agent debug surface sees it: the live session itself — so a caller can read
+     * the values a channel carries through the public {@link ExposeSession} API — plus the few facts
+     * that API does not carry, copied out at the moment of the read.
+     * <p>
+     * Nothing in the engine reads this back: it exists for introspection, and a stale copy can never
+     * stand in for the session's own state.
+     *
+     * @param session    the live session, the thing {@link ExposeSession#value} reads
+     * @param kindId     the kind this session's subject belongs to
+     * @param locator    that subject's locator as {@code String.valueOf} renders it
+     * @param state      the session's state name: idle, requested, served, refused or revoked
+     * @param generation the generation the session's mirror was built under
+     * @param wanted     the channel ids this session currently asks for
+     * @param granted    the channel ids this session currently holds, in the order they were granted
+     */
+    public record ExposeSessionInfo(
+        ExposeSession session,
+        Namespace kindId,
+        String locator,
+        String state,
+        int generation,
+        List<Namespace> wanted,
+        List<Namespace> granted
+    ) {
+
+        public ExposeSessionInfo {
+            wanted = List.copyOf(wanted);
+            granted = List.copyOf(granted);
+        }
     }
 
     /**

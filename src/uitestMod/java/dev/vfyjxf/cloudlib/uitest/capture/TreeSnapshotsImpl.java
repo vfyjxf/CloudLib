@@ -13,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentRoutes;
 import dev.vfyjxf.cloudlib.uitest.api.TreeDiff;
 import dev.vfyjxf.cloudlib.uitest.api.TreeSnapshots;
 import org.jspecify.annotations.Nullable;
@@ -201,18 +202,11 @@ public final class TreeSnapshotsImpl implements TreeSnapshots {
             Map<String, Integer> occurrences = new LinkedHashMap<>();
             for (int index = 0; index < children.size(); index++) {
                 Widget child = children.get(index);
-                childArray.add(buildNode(child, route + "/" + childSegment(child, index, occurrences)));
+                childArray.add(buildNode(child, route + "/" + AgentRoutes.childSegment(child, index, occurrences)));
             }
             node.add("children", childArray);
         }
         return node;
-    }
-
-    private static String childSegment(Widget child, int index, Map<String, Integer> occurrences) {
-        Object key = child.key();
-        String base = key != null ? String.valueOf(key) : child.inspectionTypeName() + "#" + index;
-        Integer seen = occurrences.merge(base, 1, Integer::sum);
-        return seen == 1 ? base : base + "~" + (seen - 1);
     }
 
     private static JsonElement keyJson(@Nullable Object key) {
