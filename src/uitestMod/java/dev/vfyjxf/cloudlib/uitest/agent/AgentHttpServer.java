@@ -10,6 +10,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -19,6 +21,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.ServiceLoader;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -51,6 +54,8 @@ import java.util.concurrent.TimeoutException;
  * rewrite the selector the caller sent.
  */
 public final class AgentHttpServer implements AgentTransport {
+
+    private static final Logger logger = LoggerFactory.getLogger("cloudlib/agent");
 
     /** Serializes explicit nulls, so a documented member like {@code blockEntity} is never dropped. */
     private static final Gson gson = new GsonBuilder().serializeNulls().create();
@@ -153,9 +158,14 @@ public final class AgentHttpServer implements AgentTransport {
      * One route: parses the request's parameters on the handler thread, then defers the service
      * call itself. A malformed parameter fails in {@link #prepare} with a {@link BadRequest}, so
      * the caller still gets a 400 rather than the 500 a client-thread failure would render as.
+     *
+     * <p>Public so a namespace that lives in its own class — {@code agent/net/NetRoutes} and the
+     * like — can register its endpoints through {@link #route} or {@link #routeDirect} without this
+     * file having to know about it. The parameter readers it will need ({@link #requireJsonObject},
+     * {@link #requireIntField}, {@link #optionalInt}, …) are public for the same reason.
      */
     @FunctionalInterface
-    private interface Route {
+    public interface Route {
         ServiceCall prepare(Map<String, String> query, String body);
     }
 
@@ -169,11 +179,22 @@ public final class AgentHttpServer implements AgentTransport {
         registerJvm();
         registerWorld();
         registerDebug();
+        // Later namespaces (net, expose, snapshot, …) self-register through the AgentRoutesProvider
+        // SPI: each ships a META-INF/services entry and is discovered here, so landing one never
+        // edits this file. A provider that throws is skipped, not fatal.
+        for (AgentRoutesProvider provider : ServiceLoader
+                .load(AgentRoutesProvider.class, AgentHttpServer.class.getClassLoader())) {
+            try {
+                provider.registerRoutes();
+            } catch (RuntimeException e) {
+                logger.warn("[agent] route provider {} failed to register", provider.getClass().getName(), e);
+            }
+        }
     }
 
     /** Registers a route whose service call runs on the Minecraft client thread. */
-    private static void route(String method, String path, Route route) {
-        routes.put(method + " " + path, new Endpoint(route, true));
+    public static void route(String method, String path, Route route) {
+        register(method + " " + path, new Endpoint(route, true));
     }
 
     /**
@@ -185,9 +206,18 @@ public final class AgentHttpServer implements AgentTransport {
      * thread is not the risk here — these services touch only debugger state and cached snapshots —
      * so the one debug route that does read the client, {@code /debug/track}, hops like everything
      * else.
+     *
+     * <p>Public for the reason {@link Route} gives.
      */
-    private static void routeDirect(String method, String path, Route route) {
-        routes.put(method + " " + path, new Endpoint(route, false));
+    public static void routeDirect(String method, String path, Route route) {
+        register(method + " " + path, new Endpoint(route, false));
+    }
+
+    /** Puts one endpoint, refusing to shadow an already-registered key. */
+    private static void register(String key, Endpoint endpoint) {
+        if (routes.putIfAbsent(key, endpoint) != null) {
+            throw new IllegalStateException("duplicate agent route: " + key);
+        }
     }
 
     // region route namespaces
@@ -541,8 +571,11 @@ public final class AgentHttpServer implements AgentTransport {
      * The POST body as a JSON object. An empty body and {@code {}} are both read as an object
      * without any field, exactly as {@link #requireSelection} does, so a caller that sends nothing
      * still gets the ordinary 400 envelope for a missing field rather than a parse error.
+     *
+     * <p>Public, like the other parameter readers below: a namespace that registers its own routes
+     * parses its request with these rather than reaching into this file.
      */
-    private static JsonObject requireJsonObject(@Nullable String body) {
+    public static JsonObject requireJsonObject(@Nullable String body) {
         String text = body == null || body.isBlank() ? "{}" : body;
         JsonElement parsed;
         try {
@@ -556,7 +589,8 @@ public final class AgentHttpServer implements AgentTransport {
         return parsed.getAsJsonObject();
     }
 
-    private static String requireStringField(JsonObject body, String name) {
+    /** A required string field of a request body; absent or JSON null throws {@link BadRequest}. */
+    public static String requireStringField(JsonObject body, String name) {
         String value = optionalStringField(body, name);
         if (value == null) {
             throw new BadRequest("missing required field: " + name);
@@ -564,7 +598,8 @@ public final class AgentHttpServer implements AgentTransport {
         return value;
     }
 
-    private static @Nullable String optionalStringField(JsonObject body, String name) {
+    /** An optional string field of a request body, or {@code null} when absent or JSON null. */
+    public static @Nullable String optionalStringField(JsonObject body, String name) {
         JsonElement value = body.get(name);
         if (value == null || value.isJsonNull()) {
             return null;
@@ -575,7 +610,8 @@ public final class AgentHttpServer implements AgentTransport {
         return value.getAsString();
     }
 
-    private static int requireIntField(JsonObject body, String name) {
+    /** A required integer field of a request body; absent or non-numeric throws {@link BadRequest}. */
+    public static int requireIntField(JsonObject body, String name) {
         JsonElement value = body.get(name);
         if (value == null || value.isJsonNull()) {
             throw new BadRequest("missing required field: " + name);
@@ -586,7 +622,8 @@ public final class AgentHttpServer implements AgentTransport {
         return value.getAsInt();
     }
 
-    private static @Nullable Integer optionalIntField(JsonObject body, String name) {
+    /** An optional integer field of a request body, or {@code null} when absent or JSON null. */
+    public static @Nullable Integer optionalIntField(JsonObject body, String name) {
         JsonElement value = body.get(name);
         if (value == null || value.isJsonNull()) {
             return null;
@@ -597,7 +634,8 @@ public final class AgentHttpServer implements AgentTransport {
         return value.getAsInt();
     }
 
-    private static boolean optionalBoolField(JsonObject body, String name, boolean fallback) {
+    /** An optional boolean field of a request body, falling back when absent or JSON null. */
+    public static boolean optionalBoolField(JsonObject body, String name, boolean fallback) {
         JsonElement value = body.get(name);
         if (value == null || value.isJsonNull()) {
             return fallback;
@@ -655,7 +693,8 @@ public final class AgentHttpServer implements AgentTransport {
         return out.toString(StandardCharsets.UTF_8);
     }
 
-    private static int requireInt(Map<String, String> query, String name) {
+    /** A required integer query parameter; absent or non-numeric throws {@link BadRequest}. */
+    public static int requireInt(Map<String, String> query, String name) {
         String value = query.get(name);
         if (value == null) {
             throw new BadRequest("missing required parameter: " + name);
@@ -663,12 +702,14 @@ public final class AgentHttpServer implements AgentTransport {
         return parseInteger(name, value);
     }
 
-    private static @Nullable Integer optionalInt(Map<String, String> query, String name) {
+    /** An optional integer query parameter, or {@code null} when absent. */
+    public static @Nullable Integer optionalInt(Map<String, String> query, String name) {
         String value = query.get(name);
         return value == null ? null : parseInteger(name, value);
     }
 
-    private static @Nullable Double optionalDouble(Map<String, String> query, String name) {
+    /** An optional numeric query parameter, or {@code null} when absent. */
+    public static @Nullable Double optionalDouble(Map<String, String> query, String name) {
         String value = query.get(name);
         if (value == null) {
             return null;
@@ -680,7 +721,8 @@ public final class AgentHttpServer implements AgentTransport {
         }
     }
 
-    private static boolean optionalBool(Map<String, String> query, String name, boolean fallback) {
+    /** An optional boolean query parameter, falling back when absent. */
+    public static boolean optionalBool(Map<String, String> query, String name, boolean fallback) {
         String value = query.get(name);
         if (value == null) {
             return fallback;
@@ -694,7 +736,8 @@ public final class AgentHttpServer implements AgentTransport {
         throw new BadRequest("parameter '" + name + "' is not a boolean: " + value);
     }
 
-    private static long requireLong(Map<String, String> query, String name) {
+    /** A required integer query parameter, as a {@code long}. */
+    public static long requireLong(Map<String, String> query, String name) {
         String value = query.get(name);
         if (value == null) {
             throw new BadRequest("missing required parameter: " + name);
@@ -702,7 +745,8 @@ public final class AgentHttpServer implements AgentTransport {
         return parseLong(name, value);
     }
 
-    private static long optionalLong(Map<String, String> query, String name, long fallback) {
+    /** An optional integer query parameter as a {@code long}, falling back when absent. */
+    public static long optionalLong(Map<String, String> query, String name, long fallback) {
         String value = query.get(name);
         return value == null ? fallback : parseLong(name, value);
     }
@@ -723,7 +767,8 @@ public final class AgentHttpServer implements AgentTransport {
         }
     }
 
-    private static String requireString(Map<String, String> query, String name) {
+    /** A required string query parameter; absent throws {@link BadRequest}. */
+    public static String requireString(Map<String, String> query, String name) {
         String value = query.get(name);
         if (value == null) {
             throw new BadRequest("missing required parameter: " + name);
@@ -750,7 +795,7 @@ public final class AgentHttpServer implements AgentTransport {
 
     /** One service method as the client thread will run it. */
     @FunctionalInterface
-    private interface ServiceCall {
+    public interface ServiceCall {
         AgentResult call();
     }
 
@@ -760,12 +805,17 @@ public final class AgentHttpServer implements AgentTransport {
     /** A dispatch outcome: the HTTP status, the client tick it was observed at, and the payload. */
     private record Answer(int status, long tick, AgentResult result) {}
 
-    /** A malformed request the handler renders as a 400 {@code BAD_REQUEST} envelope. */
-    private static final class BadRequest extends RuntimeException {
+    /**
+     * A malformed request the handler renders as a 400 {@code BAD_REQUEST} envelope. Thrown from a
+     * route's {@link Route#prepare} — or from one of the public parameter readers it calls — so a bad
+     * parameter fails before the service call rather than as a 500.
+     */
+    public static final class BadRequest extends RuntimeException {
 
         private static final long serialVersionUID = 1L;
 
-        BadRequest(String message) {
+        /** A request-level failure with the message the caller will see. */
+        public BadRequest(String message) {
             super(message);
         }
     }

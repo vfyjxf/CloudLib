@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the thirty-six `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the forty-seven `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -121,6 +121,10 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_ui_inspect` | `GET /ui/inspect` | `scene` (required), `route` (required) |
 | `cloudlib_ui_screenshot` | `GET /ui/screenshot` | `scene`, `route`, `pad`, `format` (`path`\|`base64`) |
 | `cloudlib_ui_export` | `GET /ui/export` | `scene` (required), `all`, `maxMarks` |
+| `cloudlib_ui_snapshot` | `POST /ui/snapshot` | `scene` (required), `name`, `scope`, `token` |
+| `cloudlib_ui_snapshots` | `GET /ui/snapshots` | `scope`, `token` |
+| `cloudlib_ui_diff` | `GET /ui/diff` | `a` (required), `b` (required), `scope`, `token` |
+| `cloudlib_ui_snapshot_remove` | `POST /ui/snapshot/remove` | `name` (required), `scope`, `token` |
 | `cloudlib_pick_start` | `POST /picker/start` | — |
 | `cloudlib_pick_status` | `GET /picker/status` | — |
 | `cloudlib_pick_cancel` | `POST /picker/cancel` | — |
@@ -151,6 +155,13 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path`, `fieldOnly`, `scope`, `token` |
 | `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required), `scope`, `token` |
 | `cloudlib_debug_tracks` | `GET /debug/tracks` | `scope`, `token` |
+| `cloudlib_net_tap` | `POST /net/tap` | `types` (required; id or `prefix:*`), `decode` (default `false`), `scope`, `token` |
+| `cloudlib_net_tap_remove` | `POST /net/tap/remove` | `id` (required), `scope`, `token` |
+| `cloudlib_net_taps` | `GET /net/taps` | `scope`, `token` |
+| `cloudlib_net_packets` | `GET /net/packets` | `after` (cursor seq), `type` (prefix), `direction` (`clientbound`\|`serverbound`), `limit` (default 200, max 500), `scope`, `token` |
+| `cloudlib_net_stats` | `GET /net/stats` | `scope`, `token` |
+| `cloudlib_expose_sessions` | `GET /expose/sessions` | `scope`, `token` |
+| `cloudlib_expose_values` | `GET /expose/values` | `kindId`, `after` (cursor seq), `limit` (default 200), `scope`, `token` |
 
 `cloudlib_jvm_threads` lists the live threads (counts, deadlocked ids, and per-thread
 `id`/`name`/`state`/`daemon`/`priority`/`clientThread`); `stacks=true` adds each thread's full
@@ -216,6 +227,30 @@ concurrently opens its own scope with
 - Omitting `scope` and `token` acts on the shared **default scope 0**, which never expires. That is
   the pre-scope behaviour and the right choice for a single caller; the adapter omits both from the
   query/body when unset, so an unscoped call is byte-for-byte the old request.
+
+Two more namespaces take that same optional `scope`/`token` pair, and the snapshot tools join `ui`:
+
+- **`cloudlib_net_*` — CloudLib payload traffic.** `cloudlib_net_tap(types, decode?)` starts
+  capturing; `types` is a list of `ResourceLocation` patterns, each an exact id or a prefix ending
+  in `*` (e.g. `cloudlib:*`), and `decode=true` also renders each payload's body into its events.
+  `cloudlib_net_packets(after, type?, direction?, limit?)` polls the capture with a cursor —
+  pass the previous `latestSeq` as `after`, filter by type prefix and/or
+  `clientbound`/`serverbound`, `limit` defaults to 200 and is capped at 500 — and
+  `cloudlib_net_stats` answers per-type counters. `cloudlib_net_taps` lists and
+  `cloudlib_net_tap_remove(id)` drops this scope's taps; another scope's tap is `NOT_FOUND`.
+- **`cloudlib_expose_*` — the client's expose sessions, read-only.** `cloudlib_expose_sessions`
+  returns the live sessions (`kindId`, `locator`, `state`, `generation`, `wanted`, `granted`, and the
+  current rendered value per granted channel), an empty array when nothing is subscribed, and
+  `cloudlib_expose_values(after, kindId?, limit?)` returns the value-change history with the same
+  cursor convention. This surface is deliberately **global**: the scope pair is validated but does
+  not filter the answer, because an expose session belongs to the subject it mirrors and not to a
+  caller.
+- **`cloudlib_ui_snapshot*` / `cloudlib_ui_diff` — widget-tree captures.** `cloudlib_ui_snapshot`
+  stores the unfiltered tree of a scene under a name (`snap-<n>` by default; same name overwrites),
+  `cloudlib_ui_snapshots` lists them, `cloudlib_ui_diff(a, b)` returns `added`/`removed` routes and
+  per-route `changed` fields between two captures, and `cloudlib_ui_snapshot_remove` frees one.
+  Snapshots are owned by the calling scope, so another scope can see neither the capture nor the
+  diff; a missing or foreign name is `NOT_FOUND`.
 
 `cloudlib_ui_screenshot` with `format=base64` also emits the pixels as a native MCP **image**
 content block (the giant base64 string is elided from the JSON text block) so a vision-capable
@@ -398,6 +433,33 @@ curl -s -X POST "$BASE/debug/scope/close" -H 'Content-Type: application/json' \
      -d '{"scope":7,"token":"'"$TOKEN"'"}' | python3 -m json.tool
 ```
 
+**Network taps** — start a tap, then poll what it captured
+
+```bash
+# tap every cloudlib payload, decoding bodies; no scope means the default scope 0
+curl -s -X POST "$BASE/net/tap" -H 'Content-Type: application/json' \
+     -d '{"types":["cloudlib:*"],"decode":true}' | python3 -m json.tool
+# {"...","data":{"id":1,"types":["cloudlib:*"],"decode":true}}
+# poll with the cursor: after=0 first, then after=<the previous latestSeq>
+curl -sG "$BASE/net/packets" -d after=0 -d limit=200 | python3 -m json.tool
+curl -sG "$BASE/net/packets" -d after=0 -d type=cloudlib:container -d direction=clientbound | python3 -m json.tool
+curl -sG "$BASE/net/stats" | python3 -m json.tool                       # per-type counters
+curl -sG "$BASE/net/taps" | python3 -m json.tool                        # this scope's taps
+curl -s -X POST "$BASE/net/tap/remove" -H 'Content-Type: application/json' -d '{"id":1}' | python3 -m json.tool
+```
+
+**Expose sessions and UI snapshots**
+
+```bash
+curl -sG "$BASE/expose/sessions" | python3 -m json.tool                 # live sessions (empty when none)
+curl -sG "$BASE/expose/values" -d after=0 -d limit=200 | python3 -m json.tool
+curl -s -X POST "$BASE/ui/snapshot" -H 'Content-Type: application/json' \
+     -d '{"scene":0,"name":"before"}' | python3 -m json.tool            # capture a widget tree
+curl -s "$BASE/ui/snapshots" | python3 -m json.tool                     # list this scope's captures
+curl -sG "$BASE/ui/diff" -d a=before -d b=after | python3 -m json.tool  # added / removed / changed
+curl -s -X POST "$BASE/ui/snapshot/remove" -H 'Content-Type: application/json' -d '{"name":"before"}'
+```
+
 **Diagnose the adapter itself without an MCP host** (one JSON-RPC message per line on stdin):
 
 ```bash
@@ -525,7 +587,7 @@ stdout and all diagnostics to stderr. Set `CLOUDLIB_DEBUG_MCP_DEBUG=1` to watch 
 ## Extending with a new subtool group
 
 `server.py` keeps its tools in `TOOL_GROUPS`, grouped by the HTTP namespace they proxy (`core`,
-`ui`, `picker`, `uitest`, `jvm`, `world`, `debug`). A new namespace is added by appending a group and its
+`ui`, `picker`, `uitest`, `jvm`, `world`, `debug`, `net`, `expose`). A new namespace is added by appending a group and its
 handlers there — `tools/list` and `tools/call` pick it up automatically, and the HTTP side stays
 under the same served namespace. The module docstring has the three-step recipe.
 
@@ -533,7 +595,7 @@ under the same served namespace. The module docstring has the three-step recipe.
 
 - `server.py` — the whole adapter (stdlib only).
 - `test_server.py` — stdlib `unittest` smoke tests (tools/list over a real subprocess incl. an
-  ASCII stdio encoding; export/tree/jvm/world/debug handlers with the HTTP request stubbed; port
-  discovery with the urllib opener stubbed; HTTP-error envelope parsing). Run
+  ASCII stdio encoding; export/tree/jvm/world/debug/net/expose/snapshot handlers with the HTTP
+  request stubbed; port discovery with the urllib opener stubbed; HTTP-error envelope parsing). Run
   `python3 -m unittest discover -s tools/cloudlib-debug-mcp`.
 - `README.md` — this file.

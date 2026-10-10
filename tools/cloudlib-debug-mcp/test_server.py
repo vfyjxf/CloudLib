@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 36
+EXPECTED_TOOL_COUNT = 47
 
 
 def _rpc_lines():
@@ -226,6 +226,41 @@ class ToolsListSubprocessTest(unittest.TestCase):
                 self.assertIn("token", properties, tool["name"])
                 if tool["name"] != "cloudlib_debug_scope_close":
                     self.assertNotIn("scope", tool["inputSchema"].get("required", []), tool["name"])
+
+        new_names = [
+            "cloudlib_net_tap",
+            "cloudlib_net_tap_remove",
+            "cloudlib_net_taps",
+            "cloudlib_net_packets",
+            "cloudlib_net_stats",
+            "cloudlib_expose_sessions",
+            "cloudlib_expose_values",
+            "cloudlib_ui_snapshot",
+            "cloudlib_ui_snapshots",
+            "cloudlib_ui_diff",
+            "cloudlib_ui_snapshot_remove",
+        ]
+        for name in new_names:
+            self.assertIn(name, names, name)
+
+        # The whole net/expose/snapshot surface is scope-aware, and none of it requires the pair.
+        for tool in tools:
+            if tool["name"].startswith(("cloudlib_net_", "cloudlib_expose_")):
+                properties = tool["inputSchema"]["properties"]
+                self.assertIn("scope", properties, tool["name"])
+                self.assertIn("token", properties, tool["name"])
+                self.assertNotIn("scope", tool["inputSchema"].get("required", []), tool["name"])
+
+        snapshot = next(tool for tool in tools if tool["name"] == "cloudlib_ui_snapshot")
+        self.assertEqual(snapshot["inputSchema"]["required"], ["scene"])
+        self.assertEqual(sorted(snapshot["inputSchema"]["properties"]), ["name", "scene", "scope", "token"])
+
+        net_tap = next(tool for tool in tools if tool["name"] == "cloudlib_net_tap")
+        self.assertEqual(net_tap["inputSchema"]["required"], ["types"])
+        self.assertEqual(net_tap["inputSchema"]["properties"]["decode"]["default"], False)
+
+        diff = next(tool for tool in tools if tool["name"] == "cloudlib_ui_diff")
+        self.assertEqual(diff["inputSchema"]["required"], ["a", "b"])
 
     def test_survives_ascii_stdio_encoding(self):
         env = dict(os.environ)
@@ -789,6 +824,235 @@ class DebugScopeTest(RequestCaptureMixin, unittest.TestCase):
                     calls[0][3],
                     {"scope": 7, "token": "11111111-2222-3333-4444-555555555555", key: value},
                 )
+
+
+class NetToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 13, "data": {}}
+    SCOPE = {"scope": 4, "token": "aaaa-bbbb-cccc"}
+
+    def test_tap_posts_types_and_decode(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_tap({"types": ["cloudlib:*", "minecraft:custom_payload"], "decode": True})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/net/tap"))
+        self.assertEqual(
+            calls[0][3],
+            {"types": ["cloudlib:*", "minecraft:custom_payload"], "decode": True},
+        )
+
+    def test_tap_defaults_decode_to_false(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_tap({"types": ["cloudlib:*"]})
+
+        self.assertEqual(calls[0][3], {"types": ["cloudlib:*"], "decode": False})
+
+    def test_tap_omits_absent_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_tap({"types": ["cloudlib:*"]})
+
+        self.assertNotIn("scope", calls[0][3])
+        self.assertNotIn("token", calls[0][3])
+
+    def test_tap_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_tap(dict(self.SCOPE, types=["cloudlib:*"]))
+
+        self.assertEqual(calls[0][3], {"scope": 4, "token": "aaaa-bbbb-cccc", "types": ["cloudlib:*"], "decode": False})
+
+    def test_tap_remove_sends_the_id(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_tap_remove({"id": 3})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/net/tap/remove"))
+        self.assertEqual(calls[0][3], {"id": 3})
+
+    def test_taps_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_net_taps({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/net/taps"))
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertIs(calls[0][2]["token"], None)
+        self.assertFalse(result["isError"])
+
+    def test_packets_passes_filters_and_cursor(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_packets({"after": 12, "type": "cloudlib:", "direction": "clientbound", "limit": 25})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/net/packets"))
+        self.assertEqual(calls[0][2]["after"], 12)
+        self.assertEqual(calls[0][2]["type"], "cloudlib:")
+        self.assertEqual(calls[0][2]["direction"], "clientbound")
+        self.assertEqual(calls[0][2]["limit"], 25)
+
+    def test_packets_omits_absent_filters(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_packets({})
+
+        for key in ("after", "type", "direction", "limit", "scope", "token"):
+            self.assertIs(calls[0][2][key], None, key)
+
+    def test_packets_default_url_has_no_params(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_net_packets({})
+
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/net/packets"])
+
+    def test_packets_scoped_url_carries_scope_and_token(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_net_packets(dict(self.SCOPE, after=0, limit=64))
+
+        self.assertEqual(
+            opener.urls,
+            ["http://127.0.0.1:8790/net/packets?after=0&limit=64&scope=4&token=aaaa-bbbb-cccc"],
+        )
+
+    def test_stats_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_net_stats({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/net/stats"))
+        self.assertIs(calls[0][2]["scope"], None)
+
+
+class ExposeToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 14, "data": {}}
+    SCOPE = {"scope": 2, "token": "dddd-eeee"}
+
+    def test_sessions_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_expose_sessions({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/expose/sessions"))
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertIs(calls[0][2]["token"], None)
+        self.assertFalse(result["isError"])
+
+    def test_values_passes_kind_cursor_and_limit(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_expose_values({"kindId": "cloudlib:container", "after": 5, "limit": 10})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/expose/values"))
+        self.assertEqual(calls[0][2]["kindId"], "cloudlib:container")
+        self.assertEqual(calls[0][2]["after"], 5)
+        self.assertEqual(calls[0][2]["limit"], 10)
+
+    def test_values_omits_absent_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_expose_values({"after": 0})
+
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertIs(calls[0][2]["token"], None)
+
+    def test_values_scoped_url_carries_scope_and_token(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_expose_values(dict(self.SCOPE, after=0, limit=64))
+
+        self.assertEqual(
+            opener.urls,
+            ["http://127.0.0.1:8790/expose/values?after=0&limit=64&scope=2&token=dddd-eeee"],
+        )
+
+
+class UiSnapshotToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 15, "data": {}}
+    SCOPE = {"scope": 9, "token": "ffff-0000"}
+
+    def test_snapshot_posts_scene_and_name(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_snapshot({"scene": 3, "name": "before"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/ui/snapshot"))
+        self.assertEqual(calls[0][3], {"scene": 3, "name": "before"})
+
+    def test_snapshot_omits_absent_name_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_snapshot({"scene": 3})
+
+        # name omitted → the server generates 'snap-<n>'.
+        self.assertEqual(calls[0][3], {"scene": 3})
+
+    def test_snapshot_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_snapshot(dict(self.SCOPE, scene=3, name="before"))
+
+        self.assertEqual(
+            calls[0][3],
+            {"scope": 9, "token": "ffff-0000", "scene": 3, "name": "before"},
+        )
+
+    def test_snapshots_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_ui_snapshots({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/ui/snapshots"))
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertFalse(result["isError"])
+
+    def test_diff_sends_both_names(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_diff({"a": "before", "b": "after"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/ui/diff"))
+        self.assertEqual(calls[0][2]["a"], "before")
+        self.assertEqual(calls[0][2]["b"], "after")
+        self.assertIs(calls[0][2]["scope"], None)
+
+    def test_diff_scoped_url_carries_scope_and_token(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_ui_diff(dict(self.SCOPE, a="before", b="after"))
+
+        self.assertEqual(
+            opener.urls,
+            ["http://127.0.0.1:8790/ui/diff?a=before&b=after&scope=9&token=ffff-0000"],
+        )
+
+    def test_snapshot_remove_sends_the_name(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_snapshot_remove({"name": "before"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/ui/snapshot/remove"))
+        self.assertEqual(calls[0][3], {"name": "before"})
+
+    def test_snapshot_remove_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_ui_snapshot_remove(dict(self.SCOPE, name="before"))
+
+        self.assertEqual(
+            calls[0][3],
+            {"scope": 9, "token": "ffff-0000", "name": "before"},
+        )
 
 
 class StdioEncodingTest(unittest.TestCase):

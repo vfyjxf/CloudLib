@@ -67,3 +67,19 @@ the layer topics hold them).
   teach subagents to stomp on each other's probes.
 - **Budget.** 10 stays within its 8192 budget after the rewrite; `kb_check.py` PASS recorded with
   09 above.
+
+## Addendum 2026-10-10 — the dataflow layer joins the escalation
+
+- **What changed.** The mental model's "four observation layers" became five: the dataflow layer
+  (net taps, the expose session view and change ring, UI snapshot diff) slots in between static
+  shape and sampled values, and the escalation order is now look, trace the flow, sample, watch,
+  stop. Three rows joined the question table (did the payload land, is the subscription live and
+  what did it receive, did the UI change between two moments), and one pitfall states the rule the
+  layer exists for: a "stale UI" question is a dataflow question first, and a JVM layer earns its
+  cost only when the value arrived but nothing rendered.
+- **Why.** The new namespaces (topic 11, same date) answer the two questions the tracker layer used
+  to be abused for — "did the packet reach the client" and "did the UI actually change" — without a
+  debug session, so the playbook had to route those questions away from `/debug/*` or subagents
+  would keep paying JDI prices for wire-grade answers.
+- **Budget.** 10: 6463 → 7460/8192 (`wc -c`). `kb_check.py` PASS, 11 topic files, 0 failures,
+  0 warnings.

@@ -99,3 +99,57 @@ anchor grepped against the implementation under `src/uitestMod/java/…/agent/` 
 - **Coverage.** `cloudlib.agentDebugScopes` 30 → 38 checks (incl. the re-attach phase); group
   `agenttools` 9/9 scenarios, 145/145 checks; `./gradlew check` exit 0.
 - **Budget.** 8183/8192 bytes; `kb_check.py` PASS, 0 failures, 0 warnings.
+
+---
+
+## Addendum 2026-10-10 — AgentScopes promotion, shared registry, reap listeners (data-flow groundwork)
+
+**Change.** The scope registry left the debug namespace and became shared agent infrastructure.
+
+- `DebugScopes` (`uitest.agent.debug`) -> **`AgentScopes`** (`uitest.agent`), public, with its nested
+  record renamed `DebugScope` -> `AgentScopes.Scope`. `DebugServiceImpl` no longer owns the registry;
+  it reads the process-wide instance from `AgentServices.scopes()` (`AgentServices.java:26,68`).
+- **Reap listeners.** `AgentScopes.addReapListener(ReapListener)` with
+  `void onScopeReaped(int scopeId)`. `close(int,String)` and `expireAll()` remove the scope under the
+  registry lock, then call every listener **after releasing it** — so a listener may take its own
+  namespace's locks (the deadlock the in-lock cleanup invited), and a listener that throws is caught
+  and logged so one broken namespace cannot stop the reap for the others.
+- **The debugger's cleanup is now a listener.** `DebugServiceImpl` registers `this::onScopeReaped` in
+  its constructor; that callback deletes the scope's probes, clears its trackers and drops its attach
+  hold. `closeScope` still answers the same `{probesRemoved, trackersRemoved, attachReleased}` — the
+  counts travel from the listener back to the closing thread through a `ThreadLocal<ReapSummary>`,
+  because the listener runs synchronously on that thread and a per-instance field would race two
+  handler threads closing two scopes at once. `onClientTick` now just calls `scopes.expireAll()`.
+- **Route registration opened (same change).** `AgentHttpServer.Route`/`ServiceCall`/`BadRequest` and
+  `route`/`routeDirect` plus the parameter readers (`requireJsonObject`, `require*Field`,
+  `optional*Field`, `requireInt`, `optionalInt`, `optionalDouble`, `optionalBool`, `requireLong`,
+  `optionalLong`, `requireString`) are `public static` now, so a future `NetRoutes.register()` can add
+  a namespace without editing `AgentHttpServer`. The static block carries a comment marking that spot.
+
+**Anchors re-verified** (the registry moved and `DebugServiceImpl` grew). Old -> new:
+
+- `DebugScopes.java:65,105` -> `AgentScopes.java:81,125` (open / close); `:43,85` -> `:55,101`
+  (defaultScope / validate); `:46,49,125` -> `:58,61,150,189` (ttl constants / expireAll /
+  addReapListener).
+- `DebugServiceImpl.java:95,106,125` -> `:125,136,155` (openScope / closeScope / scopes);
+  `:148,194,225` -> `:178,224,255` (attach / detach / status); `:320` -> `:350` (frames);
+  `:59,62,491` -> `:74,80,522` (launchGuidance / notAttached / missingModules); `:81,194` ->
+  `:178,224`; `:386,419` -> `:416,419,445` (+ the reap listener).
+- `AgentServices.java:26,51` -> `:60,68` (the seams moved when the shared registry was declared first —
+  it must exist before the `ServiceLoader` seams, because a seam constructor registers a listener on it).
+- `AgentHttpServer.java:276` -> `:290` (registerDebug) and `:371` -> `:385` (`/debug/track`), both
+  pushed down by the public `Route` documentation and the registration-point comment.
+
+**Test coverage.** `DebugScopeIsolationTest` 13 -> 16 tests: the registry rename, plus three new ones
+for the listener contract — a listener hears both the close and the TTL harvest; a throwing listener
+does not stop the others or the close; and a listener runs with the registry lock released (proved by
+blocking inside the callback while another thread reads `list()`). The scope tests that go through
+`DebugServiceImpl` now share the process-wide registry, so an `@AfterEach` empties it.
+
+**Budget.** 09: 8183 -> **8169**/8192 (`wc -c`). The 14-byte net drop paid for one new fact — reap
+listeners fire outside the lock and catch listener failures — while the same facts moved to tighter
+wording ("A probe is PENDING until its class prepares", "the rest of the surface stays up",
+"Every route also takes optional `scope`/`token`; omitting both = default scope 0"). `kb_check.py`
+PASS, 0 failures, 0 warnings; the removed backticked `DebugScopes` was the only warning (now
+`AgentScopes`, declared in the harness root). 08 was left alone: nothing in it became false and it has
+3 bytes of headroom.

@@ -18,6 +18,7 @@ Find the row whose trigger matches what you are about to do; the second column n
 | Agent debug tools: the loopback HTTP debug API (health/scenes/tree/inspect/screenshot), the in-game element picker, the uitest bridge, the MCP adapter, and where its artifacts land | [08-agent-debug-tools.md](08-agent-debug-tools.md) |
 | Agent JVM debugger: the `/debug/*` routes (attach/breakpoints/watchpoints/events/frames/resume), per-tick value trackers, and the JDWP launch wiring | [09-agent-jvm-debugger.md](09-agent-jvm-debugger.md) |
 | Agent debug playbook: which observation layer answers a debugging question cheapest, the escalation order, and how a main agent briefs a debugging subagent | [10-agent-debug-playbook.md](10-agent-debug-playbook.md) |
+| Agent dataflow observation: the `/net` payload taps, the `/expose` session introspection and change ring, `/ui/snapshot` + `/ui/diff`, and the `AgentRoutesProvider` route SPI | [11-agent-dataflow.md](11-agent-dataflow.md) |
 
 ## Rules the set lives by
 

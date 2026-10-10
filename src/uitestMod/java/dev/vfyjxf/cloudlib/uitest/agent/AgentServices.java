@@ -11,10 +11,19 @@ import java.util.ServiceLoader;
  * tests, which construct implementations directly. A seam with no registered implementation
  * answers every call with {@link AgentErrors#internal}, so the HTTP surface stays complete while
  * pieces are still landing.
+ *
+ * <p><b>The scope registry is not a seam.</b> {@link #scopes()} is one concrete {@link AgentScopes}
+ * built here rather than loaded, because scopes are shared infrastructure every namespace needs
+ * whether or not its own implementation is registered. It is declared before the seams on purpose:
+ * a seam's constructor may register a reap listener on it (the debug service does), and that
+ * constructor can run inside this class's own static initialisation, so the registry has to exist
+ * first.
  */
 public final class AgentServices {
 
     private static final String notRegistered = "no implementation registered — the cloudlibuitest dev mod is not loaded";
+
+    private static final AgentScopes scopes = new AgentScopes();
 
     private static final AgentToolService tools = loadFirst(AgentToolService.class, new UnavailableTools());
     private static final ScreenshotService screenshots = loadFirst(
@@ -50,6 +59,14 @@ public final class AgentServices {
     /** The in-process JVM debugger seam. */
     public static DebugService debug() {
         return debug;
+    }
+
+    /**
+     * The scope registry every agent namespace isolates its resources with. One instance per
+     * process; a namespace subscribes its cleanup through {@link AgentScopes#addReapListener}.
+     */
+    public static AgentScopes scopes() {
+        return scopes;
     }
 
     private static <T> T loadFirst(Class<T> type, T fallback) {

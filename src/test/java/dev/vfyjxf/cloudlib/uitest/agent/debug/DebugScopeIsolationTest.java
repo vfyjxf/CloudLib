@@ -4,9 +4,17 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentErrors;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentResult;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentScopes;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentServices;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,25 +23,39 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The scope half of the debug surface, exercised without a client: the registry's token check and
- * TTL accounting, the event ring's per-scope filter, and the service's scope-level answers. This is
- * the logic the {@code cloudlib.agentDebugScopes} scenario pins end to end over HTTP; here it is
- * pinned directly, so the isolation and expiry contracts keep a fast regression check independent of
- * a live client and a JDWP listener.
+ * The scope half of the agent surface, exercised without a client: the shared registry's token check
+ * and TTL accounting, its reap-listener contract, the event ring's per-scope filter, and the debug
+ * service's scope-level answers. This is the logic the {@code cloudlib.agentDebugScopes} scenario
+ * pins end to end over HTTP; here it is pinned directly, so the isolation and expiry contracts keep a
+ * fast regression check independent of a live client and a JDWP listener.
  *
  * <p>What is deliberately absent: probes and trackers need a {@code VirtualMachine} and the
  * Minecraft client respectively, and the attach reference count needs a JDWP listener, so those live
  * only in the scenario. Everything reachable without them is here.
+ *
+ * <p>{@link DebugServiceImpl} now draws scopes from the process-wide {@link AgentServices#scopes()},
+ * so the scope tests that go through the service share one registry. {@link #clearSharedScopes()}
+ * empties it after every test, which is what keeps the exact-count assertions independent of the
+ * order JUnit happens to pick.
  */
 class DebugScopeIsolationTest {
 
-    // region DebugScopes
+    /** Leaves the shared registry empty, so a test never inherits another test's open scope. */
+    @AfterEach
+    void clearSharedScopes() {
+        AgentScopes shared = AgentServices.scopes();
+        for (AgentScopes.Scope scope : shared.list()) {
+            shared.close(scope.id(), scope.token());
+        }
+    }
+
+    // region AgentScopes
 
     @Test
     void openHandsOutDistinctIdsAndTokensAndDefaultNames() {
-        DebugScopes scopes = new DebugScopes();
-        DebugScopes.DebugScope first = scopes.open(null, null);
-        DebugScopes.DebugScope second = scopes.open("named", null);
+        AgentScopes scopes = new AgentScopes();
+        AgentScopes.Scope first = scopes.open(null, null);
+        AgentScopes.Scope second = scopes.open("named", null);
 
         assertEquals(1, first.id());
         assertEquals(2, second.id());
@@ -41,25 +63,25 @@ class DebugScopeIsolationTest {
         assertEquals("named", second.name());
         assertFalse(first.token().isBlank());
         assertFalse(first.token().equals(second.token()));
-        assertEquals(DebugScopes.defaultTtlSeconds * 1000L, first.ttlMs());
+        assertEquals(AgentScopes.defaultTtlSeconds * 1000L, first.ttlMs());
     }
 
     @Test
     void ttlIsClampedIntoTheAllowedRange() {
-        DebugScopes scopes = new DebugScopes();
+        AgentScopes scopes = new AgentScopes();
         assertEquals(0L, scopes.open("never", 0).ttlMs());
         assertEquals(0L, scopes.open("negative", -5).ttlMs());
         assertEquals(5_000L, scopes.open("five", 5).ttlMs());
-        assertEquals(DebugScopes.maxTtlSeconds * 1000L, scopes.open("huge", 99_999).ttlMs());
+        assertEquals(AgentScopes.maxTtlSeconds * 1000L, scopes.open("huge", 99_999).ttlMs());
     }
 
     @Test
     void validateRequiresTheTokenAndAcceptsTheImplicitScopes() {
-        DebugScopes scopes = new DebugScopes();
-        DebugScopes.DebugScope scope = scopes.open("A", null);
+        AgentScopes scopes = new AgentScopes();
+        AgentScopes.Scope scope = scopes.open("A", null);
 
         assertTrue(scopes.validate(null, null));
-        assertTrue(scopes.validate(DebugScopes.defaultScope, "anything"));
+        assertTrue(scopes.validate(AgentScopes.defaultScope, "anything"));
         assertTrue(scopes.validate(scope.id(), scope.token()));
         assertFalse(scopes.validate(scope.id(), "wrong"));
         assertFalse(scopes.validate(scope.id(), null));
@@ -68,8 +90,8 @@ class DebugScopeIsolationTest {
 
     @Test
     void validateRefreshesTheLastSeenStamp() throws InterruptedException {
-        DebugScopes scopes = new DebugScopes();
-        DebugScopes.DebugScope scope = scopes.open("A", null);
+        AgentScopes scopes = new AgentScopes();
+        AgentScopes.Scope scope = scopes.open("A", null);
         long before = scope.lastSeenAtMs();
         Thread.sleep(3L);
         assertTrue(scopes.validate(scope.id(), scope.token()));
@@ -79,20 +101,20 @@ class DebugScopeIsolationTest {
 
     @Test
     void closeNeedsTheTokenAndNeverTouchesTheDefaultScope() {
-        DebugScopes scopes = new DebugScopes();
-        DebugScopes.DebugScope scope = scopes.open("A", null);
+        AgentScopes scopes = new AgentScopes();
+        AgentScopes.Scope scope = scopes.open("A", null);
 
         assertNull(scopes.close(scope.id(), "wrong"));
-        assertNull(scopes.close(DebugScopes.defaultScope, null));
+        assertNull(scopes.close(AgentScopes.defaultScope, null));
         assertNotNull(scopes.close(scope.id(), scope.token()));
         assertNull(scopes.close(scope.id(), scope.token()));
     }
 
     @Test
     void expireAllReapsOnlyTheLapsedScopes() throws InterruptedException {
-        DebugScopes scopes = new DebugScopes();
-        DebugScopes.DebugScope shortLived = scopes.open("short", 1);
-        DebugScopes.DebugScope eternal = scopes.open("eternal", 0);
+        AgentScopes scopes = new AgentScopes();
+        AgentScopes.Scope shortLived = scopes.open("short", 1);
+        AgentScopes.Scope eternal = scopes.open("eternal", 0);
 
         Thread.sleep(1_100L);
 
@@ -102,6 +124,78 @@ class DebugScopeIsolationTest {
         assertNull(scopes.list().stream().filter(s -> s.id() == shortLived.id()).findFirst().orElse(null));
         assertNotNull(scopes.list().stream().filter(s -> s.id() == eternal.id()).findFirst().orElse(null));
         assertTrue(scopes.expireAll().isEmpty());
+    }
+
+    // endregion
+
+    // region AgentScopes reap listeners
+
+    @Test
+    void aReapListenerHearsBothTheCloseAndTheTtlHarvest() throws InterruptedException {
+        AgentScopes scopes = new AgentScopes();
+        List<Integer> reaped = new CopyOnWriteArrayList<>();
+        scopes.addReapListener(reaped::add);
+
+        AgentScopes.Scope closed = scopes.open("closed", null);
+        scopes.close(closed.id(), closed.token());
+        assertEquals(List.of(closed.id()), reaped);
+
+        AgentScopes.Scope lapsed = scopes.open("lapsed", 1);
+        Thread.sleep(1_100L);
+        scopes.expireAll();
+        assertEquals(List.of(closed.id(), lapsed.id()), reaped);
+    }
+
+    @Test
+    void aThrowingReapListenerDoesNotStopTheOthersOrTheClose() {
+        AgentScopes scopes = new AgentScopes();
+        List<Integer> heard = new CopyOnWriteArrayList<>();
+        scopes.addReapListener(scopeId -> {
+            throw new IllegalStateException("this namespace is broken");
+        });
+        scopes.addReapListener(heard::add);
+
+        AgentScopes.Scope scope = scopes.open("A", null);
+        assertNotNull(scopes.close(scope.id(), scope.token()));
+        assertEquals(List.of(scope.id()), heard, "the healthy listener must still hear the reap");
+    }
+
+    /**
+     * The registry fires listeners with its own lock released, which is what lets a listener take
+     * the locks of its namespace — and is the whole point of moving the debug cleanup out of the
+     * closed path. Proven by holding a listener inside its callback and showing another thread can
+     * still read the registry: were the callback made under the lock, that read would block.
+     */
+    @Test
+    void aReapListenerRunsWithoutTheRegistryLockHeld() throws Exception {
+        AgentScopes scopes = new AgentScopes();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        scopes.addReapListener(scopeId -> {
+            entered.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        AgentScopes.Scope scope = scopes.open("A", null);
+        AtomicReference<Exception> closerFailure = new AtomicReference<>();
+        Thread closer = new Thread(() -> {
+            try {
+                scopes.close(scope.id(), scope.token());
+            } catch (Exception e) {
+                closerFailure.set(e);
+            }
+        });
+        closer.start();
+
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "the listener must be called at all");
+        assertEquals(0, scopes.list().size(), "reading the registry must not wait on the listener");
+        release.countDown();
+        closer.join(10_000L);
+        assertNull(closerFailure.get());
     }
 
     // endregion
@@ -147,7 +241,7 @@ class DebugScopeIsolationTest {
         assertTrue(scope > 0);
         assertEquals("scope-" + scope, data.get("name").getAsString());
         assertFalse(data.get("token").getAsString().isBlank());
-        assertEquals(DebugScopes.defaultTtlSeconds, data.get("ttlSeconds").getAsInt());
+        assertEquals(AgentScopes.defaultTtlSeconds, data.get("ttlSeconds").getAsInt());
 
         JsonArray listed = Objects.requireNonNull(debug.scopes().data()).getAsJsonArray("scopes");
         assertEquals(1, listed.size());
@@ -209,7 +303,7 @@ class DebugScopeIsolationTest {
     @Test
     void theDefaultScopeCannotBeClosed() {
         DebugServiceImpl debug = new DebugServiceImpl();
-        assertEquals(AgentErrors.notFound, debug.closeScope(DebugScopes.defaultScope, null).errorCode());
+        assertEquals(AgentErrors.notFound, debug.closeScope(AgentScopes.defaultScope, null).errorCode());
     }
 
     @Test

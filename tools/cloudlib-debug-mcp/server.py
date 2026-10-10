@@ -22,22 +22,25 @@ Configuration (environment):
 Extending: adding a new subsystem
 ---------------------------------------------------------------------------
 Tools live in TOOL_GROUPS below, grouped by HTTP namespace (core, ui, picker,
-uitest, jvm, world, debug).  Adding a new namespace is meant to be mechanical:
+uitest, jvm, world, debug, net, expose).  Adding a new namespace is meant to be
+mechanical:
 
-  1. Add a group key (e.g. "net") to TOOL_GROUPS.
+  1. Add a group key (e.g. "net2") to TOOL_GROUPS.
   2. For each new tool append a 4-tuple
      (name, description, input_schema, handler) with the "cloudlib_" prefix,
-     e.g. ("cloudlib_net_connections", "List open sockets.", _SCHEMA_NET_CONNECTIONS,
-     _h_net_connections).
+     e.g. ("cloudlib_net2_sockets", "List open sockets.", _SCHEMA_NET2_SOCKETS,
+     _h_net2_sockets).
   3. Write the handler as a one-liner over _proxy(), e.g.
-     def _h_net_connections(args):
-         return _proxy("GET", "/net/connections", query={"dump": args.get("dump")})
+     def _h_net2_sockets(args):
+         return _proxy("GET", "/net2/sockets", query={"dump": args.get("dump")})
 
      Use _proxy for the normal path (it already maps transport failures,
      non-200 statuses and ok=false envelopes onto MCP tool errors).  For a POST
      body build it with _body(...) so omitted (None) members are left out and the
-     server's own defaults apply.  Only reach for _request()/_ok()/_err() directly
-     when a tool needs a custom result shape (see _h_ui_screenshot and
+     server's own defaults apply.  On a namespace that takes the optional
+     scope/token pair, build the schema with _scoped(...) and thread the pair
+     through _body/query the same way.  Only reach for _request()/_ok()/_err()
+     directly when a tool needs a custom result shape (see _h_ui_screenshot and
      _h_ui_export, which also emit MCP image blocks).
 
 Nothing else changes: TOOLS/TOOL_INDEX are derived from TOOL_GROUPS at import
@@ -81,9 +84,12 @@ SERVER_INSTRUCTIONS = (
     "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing; the "
     "cloudlib_world_* quartet reads blocks, nearby entities and the local player; and the "
     "cloudlib_debug_* group drives an in-process JDI debug session (breakpoints, watchpoints, "
-    "event snapshots) plus reflection value trackers that need no session. Several callers "
-    "debugging one client should each open a cloudlib_debug_scope_open and pass its scope+token "
-    "on every debug call."
+    "event snapshots) plus reflection value trackers that need no session. The cloudlib_net_* "
+    "group taps and polls CloudLib network payloads, cloudlib_expose_* reports the client's "
+    "expose sessions and their value history, and cloudlib_ui_snapshot/cloudlib_ui_diff capture, "
+    "list and difference widget trees. Several callers debugging one client should each open a "
+    "cloudlib_debug_scope_open and pass its scope+token on every scope-aware call (debug, net, "
+    "expose, ui snapshots)."
 )
 
 IMAGE_FIELDS = ("base64", "imageBase64", "pngBase64", "dataBase64")
@@ -810,6 +816,101 @@ def _h_debug_tracks(args):
     return _proxy("GET", "/debug/tracks", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
+def _h_net_tap(args):
+    return _proxy(
+        "POST",
+        "/net/tap",
+        body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
+            types=args.get("types"),
+            decode=args.get("decode", False),
+        ),
+    )
+
+
+def _h_net_tap_remove(args):
+    return _proxy(
+        "POST",
+        "/net/tap/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), id=args.get("id")),
+    )
+
+
+def _h_net_taps(args):
+    return _proxy("GET", "/net/taps", query={"scope": args.get("scope"), "token": args.get("token")})
+
+
+def _h_net_packets(args):
+    return _proxy(
+        "GET",
+        "/net/packets",
+        query={
+            "after": args.get("after"),
+            "type": args.get("type"),
+            "direction": args.get("direction"),
+            "limit": args.get("limit"),
+            "scope": args.get("scope"),
+            "token": args.get("token"),
+        },
+    )
+
+
+def _h_net_stats(args):
+    return _proxy("GET", "/net/stats", query={"scope": args.get("scope"), "token": args.get("token")})
+
+
+def _h_expose_sessions(args):
+    return _proxy("GET", "/expose/sessions", query={"scope": args.get("scope"), "token": args.get("token")})
+
+
+def _h_expose_values(args):
+    return _proxy(
+        "GET",
+        "/expose/values",
+        query={
+            "kindId": args.get("kindId"),
+            "after": args.get("after"),
+            "limit": args.get("limit"),
+            "scope": args.get("scope"),
+            "token": args.get("token"),
+        },
+    )
+
+
+def _h_ui_snapshot(args):
+    return _proxy(
+        "POST",
+        "/ui/snapshot",
+        body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
+            scene=args.get("scene"),
+            name=args.get("name"),
+        ),
+    )
+
+
+def _h_ui_snapshots(args):
+    return _proxy("GET", "/ui/snapshots", query={"scope": args.get("scope"), "token": args.get("token")})
+
+
+def _h_ui_diff(args):
+    return _proxy(
+        "GET",
+        "/ui/diff",
+        query={"a": args.get("a"), "b": args.get("b"), "scope": args.get("scope"), "token": args.get("token")},
+    )
+
+
+def _h_ui_snapshot_remove(args):
+    return _proxy(
+        "POST",
+        "/ui/snapshot/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), name=args.get("name")),
+    )
+
+
 # ---------------------------------------------------------------------------
 # tool registry
 # ---------------------------------------------------------------------------
@@ -963,10 +1064,11 @@ _SCHEMA_UITEST_RUN = {
     "additionalProperties": False,
 }
 
-# Every /debug/* tool takes the same optional scope+token pair. A caller that opened a
-# scope with cloudlib_debug_scope_open passes both on every later call to work inside
-# it; a call that names neither acts on the shared default scope 0, which is the
-# pre-scope behaviour and never expires.
+# Every scope-aware tool (the /debug/* surface, plus /net, /expose and the /ui snapshots)
+# takes the same optional scope+token pair. A caller that opened a scope with
+# cloudlib_debug_scope_open passes both on every later call to work inside it; a call
+# that names neither acts on the shared default scope 0, which is the pre-scope
+# behaviour and never expires.
 _DEBUG_SCOPE_PROPERTIES = {
     "scope": {
         "type": "integer",
@@ -984,7 +1086,7 @@ _DEBUG_SCOPE_PROPERTIES = {
 
 
 def _scoped(properties=None, required=()):
-    """A debug tool schema: its own properties plus the shared scope/token pair.
+    """A scope-aware tool schema: its own properties plus the shared scope/token pair.
 
     Leaving scope and token out of the request is how a caller reaches the default
     scope, so both stay optional here and the handlers omit them when unset.
@@ -1162,6 +1264,137 @@ _SCHEMA_DEBUG_TRACK_REMOVE = _scoped(
     ["name"],
 )
 
+_SCHEMA_NET_TAP = _scoped(
+    {
+        "types": {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 1,
+            "description": "ResourceLocation patterns to capture: either an exact id like "
+            "'cloudlib:container_sync' or a prefix ending in '*', e.g. 'cloudlib:*'. Required; an "
+            "empty or blank entry answers BAD_REQUEST.",
+        },
+        "decode": {
+            "type": "boolean",
+            "default": False,
+            "description": "Decode and render each captured payload's body into the packet events "
+            "(slower, and larger events). Default false records envelope metadata only.",
+        },
+    },
+    ["types"],
+)
+
+_SCHEMA_NET_TAP_REMOVE = _scoped(
+    {
+        "id": {
+            "type": "integer",
+            "description": "Tap id from cloudlib_net_tap or cloudlib_net_taps. A tap owned by "
+            "another scope, or an unknown id, answers NOT_FOUND.",
+        },
+    },
+    ["id"],
+)
+
+_SCHEMA_NET_TAPS = _scoped()
+
+_SCHEMA_NET_PACKETS = _scoped(
+    {
+        "after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cursor: return only packets with a sequence number greater than this. "
+            "Pass the previous call's latestSeq to poll incrementally; 0 (default) starts from the "
+            "oldest recorded packet.",
+        },
+        "type": {
+            "type": "string",
+            "description": "Prefix filter on the packet's ResourceLocation, e.g. 'cloudlib:' or "
+            "'cloudlib:container'. Omit to return every type this scope taps.",
+        },
+        "direction": {
+            "type": "string",
+            "enum": ["clientbound", "serverbound"],
+            "description": "Return only packets travelling in this direction. Omit for both; any "
+            "other value answers BAD_REQUEST.",
+        },
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum packets to return (server default 200, capped at 500).",
+        },
+    }
+)
+
+_SCHEMA_NET_STATS = _scoped()
+
+_SCHEMA_EXPOSE_SESSIONS = _scoped()
+
+_SCHEMA_EXPOSE_VALUES = _scoped(
+    {
+        "kindId": {
+            "type": "string",
+            "description": "Narrow the page to one expose kind, by the same rendered kindId "
+            "cloudlib_expose_sessions reports. Omit for every kind.",
+        },
+        "after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cursor: return only value changes with a sequence number greater than "
+            "this. Pass the previous call's latestSeq to poll incrementally; 0 (default) starts from "
+            "the oldest recorded change.",
+        },
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum changes to return (server default 200).",
+        },
+    }
+)
+
+_SCHEMA_UI_SNAPSHOT = _scoped(
+    {
+        "scene": {
+            "type": "integer",
+            "description": "Scene index from cloudlib_scenes to capture the widget tree of. Requires "
+            "a loaded scene: a stale index answers STALE_SCENE and must be re-fetched.",
+        },
+        "name": {
+            "type": "string",
+            "description": "Name to store the capture under; the key cloudlib_ui_diff and "
+            "cloudlib_ui_snapshot_remove take. Omit for 'snap-<n>'. Capturing with an existing name "
+            "overwrites it.",
+        },
+    },
+    ["scene"],
+)
+
+_SCHEMA_UI_SNAPSHOTS = _scoped()
+
+_SCHEMA_UI_DIFF = _scoped(
+    {
+        "a": {
+            "type": "string",
+            "description": "Name of the 'before' snapshot from cloudlib_ui_snapshots.",
+        },
+        "b": {
+            "type": "string",
+            "description": "Name of the 'after' snapshot from cloudlib_ui_snapshots.",
+        },
+    },
+    ["a", "b"],
+)
+
+_SCHEMA_UI_SNAPSHOT_REMOVE = _scoped(
+    {
+        "name": {
+            "type": "string",
+            "description": "Snapshot name from cloudlib_ui_snapshots. A missing name, or one owned "
+            "by another scope, answers NOT_FOUND.",
+        },
+    },
+    ["name"],
+)
+
 TOOL_GROUPS = {
     "core": [
         (
@@ -1217,6 +1450,39 @@ TOOL_GROUPS = {
             "off-frame).",
             _SCHEMA_UI_EXPORT,
             _h_ui_export,
+        ),
+        (
+            "cloudlib_ui_snapshot",
+            "Capture scene's widget tree under a name, for differencing later. Returns {name, tick, "
+            "widgets} — the stored tree is the unfiltered document cloudlib_ui_tree serves (its "
+            "slim/routePrefix filters do not apply). name defaults to 'snap-<n>' and capturing an "
+            "existing name overwrites it. Snapshots belong to the calling scope: pass scope+token so "
+            "only you can list, diff or remove them. Needs a loaded scene (STALE_SCENE otherwise).",
+            _SCHEMA_UI_SNAPSHOT,
+            _h_ui_snapshot,
+        ),
+        (
+            "cloudlib_ui_snapshots",
+            "List the snapshots this scope holds: {snapshots: [{name, tick, widgets}]}. Only the "
+            "calling scope's snapshots are returned; the default scope 0 when none is named.",
+            _SCHEMA_UI_SNAPSHOTS,
+            _h_ui_snapshots,
+        ),
+        (
+            "cloudlib_ui_diff",
+            "Diff two snapshots by name: {a, b, added: [...], removed: [...], changed: [{route, "
+            "field, from, to}]}. added/removed are widget routes present only in b / only in a; "
+            "changed lists per-route field changes between them. Both snapshots must belong to the "
+            "calling scope; an unknown name answers NOT_FOUND.",
+            _SCHEMA_UI_DIFF,
+            _h_ui_diff,
+        ),
+        (
+            "cloudlib_ui_snapshot_remove",
+            "Discard one snapshot by name, freeing it from the scope. A missing name — or one owned "
+            "by another scope — answers NOT_FOUND.",
+            _SCHEMA_UI_SNAPSHOT_REMOVE,
+            _h_ui_snapshot_remove,
         ),
     ],
     "picker": [
@@ -1503,6 +1769,73 @@ TOOL_GROUPS = {
             "Returns only the calling scope's trackers.",
             _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_tracks,
+        ),
+    ],
+    "net": [
+        (
+            "cloudlib_net_tap",
+            "Start capturing CloudLib network payloads. types is a list of ResourceLocation patterns "
+            "— an exact id or a prefix ending in '*', e.g. 'cloudlib:*' — and at least one is "
+            "required. Returns {id, types, decode}. Pass decode=true to have each captured payload's "
+            "body rendered into its events (slower, larger); the default records envelope metadata "
+            "only. Read what it captured with cloudlib_net_packets and summarise with "
+            "cloudlib_net_stats. Taps belong to the calling scope, so another scope can neither list "
+            "nor remove this one.",
+            _SCHEMA_NET_TAP,
+            _h_net_tap,
+        ),
+        (
+            "cloudlib_net_tap_remove",
+            "Stop one tap by the id from cloudlib_net_tap. Returns {id, removed}; a tap owned by "
+            "another scope, or an unknown id, answers NOT_FOUND.",
+            _SCHEMA_NET_TAP_REMOVE,
+            _h_net_tap_remove,
+        ),
+        (
+            "cloudlib_net_taps",
+            "List the taps this scope holds: {taps: [...]}. Returns only the calling scope's taps "
+            "(the default scope 0 when no scope is named).",
+            _SCHEMA_NET_TAPS,
+            _h_net_taps,
+        ),
+        (
+            "cloudlib_net_packets",
+            "Poll the tapped payloads with a cursor: {events: [{seq, tick, direction, type, scope, "
+            "body?}], latestSeq}. after returns only packets above that sequence — pass the previous "
+            "call's latestSeq to poll incrementally (the ring is bounded, so an old cursor may have "
+            "been overwritten). type filters by ResourceLocation prefix, direction by "
+            "clientbound|serverbound; body is present only for a decode=true tap. limit defaults to "
+            "200 and is capped at 500. Returns only the calling scope's events.",
+            _SCHEMA_NET_PACKETS,
+            _h_net_packets,
+        ),
+        (
+            "cloudlib_net_stats",
+            "Per-type payload counters for the calling scope: {counts: {type: n}}.",
+            _SCHEMA_NET_STATS,
+            _h_net_stats,
+        ),
+    ],
+    "expose": [
+        (
+            "cloudlib_expose_sessions",
+            "The live expose sessions the client holds: {sessions: [{kindId, locator, state, "
+            "generation, wanted, granted, values: {channelId: rendered}}]}. values carries the "
+            "current rendered value per granted channel (an unreadable value is null, not absent). "
+            "A client with no world and no session answers an empty sessions array, which is an "
+            "observation rather than an error. Read-only and global: a scope+token pair is checked "
+            "but does not filter the answer.",
+            _SCHEMA_EXPOSE_SESSIONS,
+            _h_expose_sessions,
+        ),
+        (
+            "cloudlib_expose_values",
+            "The history of expose value changes: {events: [{seq, tick, kindId, locator, channel, "
+            "from, to}], latestSeq}. after is a cursor — pass the previous call's latestSeq to poll "
+            "incrementally; kindId narrows to one expose kind by its rendered id. limit defaults to "
+            "200. Read-only and global: a scope+token pair is checked but does not filter the ring.",
+            _SCHEMA_EXPOSE_VALUES,
+            _h_expose_values,
         ),
     ],
 }

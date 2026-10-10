@@ -156,6 +156,27 @@ final class RuntimeExposeSession implements ExposeSession {
         return handleOf(channel);
     }
 
+    /**
+     * The ids this session currently asks the server for, in ask order. Read-only, and a copy: the
+     * caller is {@link ExposeClientRuntime#sessionInfos()}, the agent debug surface's snapshot.
+     */
+    List<Namespace> wantedIds() {
+        return List.copyOf(wanted);
+    }
+
+    /**
+     * The ids this session currently holds a granted index for, in grant order. The ids a revoke took
+     * away are absent, so this is what a reader may still expect a value for.
+     */
+    List<Namespace> grantedIds() {
+        return List.copyOf(indexes.keySet());
+    }
+
+    /** The generation this session's mirror was built under. */
+    int generation() {
+        return generation;
+    }
+
     @Override
     public void release() {
         if (released) return;

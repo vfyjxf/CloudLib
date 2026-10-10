@@ -5,6 +5,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentErrors;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentResult;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentScopes;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentServices;
 import dev.vfyjxf.cloudlib.uitest.agent.DebugService;
 import net.minecraft.client.Minecraft;
@@ -38,20 +39,31 @@ import java.util.Set;
  * {@value #jdwpPortProperty} so that {@code /debug/attach} knows what to connect to.
  *
  * <p><b>Scopes and the one session.</b> There is still one JDI session, but it is now shared: each
- * caller owns a named scope (see {@link DebugScopes}) and {@link #attach(Integer, String)} counts
+ * caller owns a named scope (see {@link AgentScopes}) and {@link #attach(Integer, String)} counts
  * holders rather than attaching per caller, so one scope's {@link #detach(Integer, String)} only
  * drops its own hold and the session is disposed once the last holder lets go. Every probe and
  * tracker records its owner scope and every read filters on the caller's, so a caller never sees,
  * removes or reads the frames of another's resource; a call naming a scope without its token, or a
  * resource another scope owns, is answered {@code NOT_FOUND} exactly as if it did not exist.
- * Unscoped calls act as scope {@link DebugScopes#defaultScope}, which keeps the existing
+ * Unscoped calls act as scope {@link AgentScopes#defaultScope}, which keeps the existing
  * {@code cloudlib.agentDebug} conversation working unchanged.
+ *
+ * <p><b>Why the registry is shared and the cleanup is a listener.</b> The scope registry belongs to
+ * {@link AgentServices}, not to this class, so the debugger and the namespaces still to come
+ * (data-flow taps, UI snapshots) draw scopes from one place and cannot mint colliding ids. What
+ * belongs here is only the debugger's own cleanup, which is why this class registers a
+ * {@link AgentScopes.ReapListener} in its constructor: whenever a scope is closed or its TTL lapses,
+ * the registry calls back and this class deletes that scope's probes, trackers and attach hold. The
+ * listener runs outside the registry lock and on the thread that closed or reaped the scope, which
+ * is what lets {@link #closeScope(int, String)} still report the counts — the listener stashes them
+ * on the calling thread, and the close reads them back once the registry's call returns.
  *
  * <p><b>Tick polling.</b> {@link #onClientTick()} is called by {@link DebugTickWatcher} on the
  * client thread and runs whether or not a session is attached, because trackers are reflection over
- * client state rather than debugger requests. It is also where scope TTLs are harvested: a scope
- * whose last call is older than its TTL is closed, deleting its probes and trackers and releasing
- * its attach hold, so a caller that crashes or forgets to close leaves nothing behind.
+ * client state rather than debugger requests. It is also where scope TTLs are harvested: it asks the
+ * shared registry to expire what has gone stale, and the reap listener deletes the probes, trackers
+ * and attach hold each expired scope owned, so a caller that crashes or forgets to close leaves
+ * nothing behind.
  */
 public final class DebugServiceImpl implements DebugService {
 
@@ -71,7 +83,8 @@ public final class DebugServiceImpl implements DebugService {
 
     private final TickTracker tracker = new TickTracker(log);
 
-    private final DebugScopes scopes = new DebugScopes();
+    /** The process-wide registry from {@link AgentServices}; this class owns only its cleanup. */
+    private final AgentScopes scopes = AgentServices.scopes();
 
     private final Object lock = new Object();
 
@@ -79,6 +92,23 @@ public final class DebugServiceImpl implements DebugService {
 
     /** The scopes currently holding the session open; the session dies with the last one. */
     private final Set<Integer> attachHolders = new LinkedHashSet<>();
+
+    /**
+     * What the reap listener deleted for the scope the calling thread is closing. The listener runs
+     * synchronously on that thread — {@link AgentScopes#close} fires it after releasing its own lock
+     * — so a thread-local hands the counts from the callback back to {@code closeScope} without the
+     * two racing each other when two handler threads close two scopes at once.
+     */
+    private final ThreadLocal<ReapSummary> reaped = new ThreadLocal<>();
+
+    /**
+     * Subscribes this instance's cleanup to the shared registry. One instance is created per process
+     * by {@link AgentServices}, which is why registering here rather than lazily costs nothing; a
+     * listener added twice would only repeat work that is already idempotent.
+     */
+    public DebugServiceImpl() {
+        scopes.addReapListener(this::onScopeReaped);
+    }
 
     /**
      * The single instance the seams serve, which is the one {@link AgentServices} was handed by
@@ -93,7 +123,7 @@ public final class DebugServiceImpl implements DebugService {
 
     @Override
     public AgentResult openScope(@Nullable String name, @Nullable Integer ttlSeconds) {
-        DebugScopes.DebugScope opened = scopes.open(name, ttlSeconds);
+        AgentScopes.Scope opened = scopes.open(name, ttlSeconds);
         JsonObject data = new JsonObject();
         data.addProperty("scope", opened.id());
         data.addProperty("name", opened.name());
@@ -104,20 +134,20 @@ public final class DebugServiceImpl implements DebugService {
 
     @Override
     public AgentResult closeScope(int scope, @Nullable String token) {
-        DebugScopes.DebugScope closed = scopes.close(scope, token);
+        reaped.remove();
+        AgentScopes.Scope closed = scopes.close(scope, token);
         if (closed == null) {
+            reaped.remove();
             return scopeNotFound();
         }
-        DebugSession live = openSession();
-        int probes = live == null ? 0 : live.removeProbes(scope);
-        int trackers = tracker.removeByScope(scope);
-        boolean released = releaseHolder(scope);
+        ReapSummary summary = reaped.get();
+        reaped.remove();
         JsonObject data = new JsonObject();
         data.addProperty("scope", scope);
         data.addProperty("closed", true);
-        data.addProperty("probesRemoved", probes);
-        data.addProperty("trackersRemoved", trackers);
-        data.addProperty("attachReleased", released);
+        data.addProperty("probesRemoved", summary == null ? 0 : summary.probes());
+        data.addProperty("trackersRemoved", summary == null ? 0 : summary.trackers());
+        data.addProperty("attachReleased", summary != null && summary.attachReleased());
         return AgentResult.ok(data);
     }
 
@@ -125,7 +155,7 @@ public final class DebugServiceImpl implements DebugService {
     public AgentResult scopes() {
         DebugSession live = openSession();
         JsonArray array = new JsonArray();
-        for (DebugScopes.DebugScope scope : scopes.list()) {
+        for (AgentScopes.Scope scope : scopes.list()) {
             int id = scope.id();
             JsonObject entry = new JsonObject();
             entry.addProperty("scope", id);
@@ -386,7 +416,7 @@ public final class DebugServiceImpl implements DebugService {
     public void onClientTick() {
         Minecraft minecraft = Minecraft.getInstance();
         log.noteTick(minecraft == null || minecraft.level == null ? -1L : minecraft.level.getGameTime());
-        expireScopes();
+        scopes.expireAll();
         tracker.onTick();
     }
 
@@ -402,25 +432,26 @@ public final class DebugServiceImpl implements DebugService {
         if (!scopes.validate(scope, token)) {
             return null;
         }
-        return scope == null ? DebugScopes.defaultScope : scope;
+        return scope == null ? AgentScopes.defaultScope : scope;
     }
 
-    /** Deletes every resource an expired scope owns and drops its attach hold. */
-    private void closeResources(int scope) {
+    /**
+     * The shared registry's call for every scope it reaps, whether by an explicit close or by an
+     * expired TTL: it deletes the scope's probes, trackers and attach hold. The registry calls it
+     * outside its own lock and on the closing or ticking thread, so the counts are stashed on that
+     * thread for {@link #closeScope(int, String)} to read back — the same callback serves the TTL
+     * harvest, which reads nothing back.
+     */
+    private void onScopeReaped(int scopeId) {
         DebugSession live = openSession();
-        if (live != null) {
-            live.removeProbes(scope);
-        }
-        tracker.removeByScope(scope);
-        releaseHolder(scope);
+        int probes = live == null ? 0 : live.removeProbes(scopeId);
+        int trackers = tracker.removeByScope(scopeId);
+        boolean released = releaseHolder(scopeId);
+        reaped.set(new ReapSummary(probes, trackers, released));
     }
 
-    /** Closes every scope whose TTL has elapsed; called once per client tick. */
-    private void expireScopes() {
-        for (DebugScopes.DebugScope expired : scopes.expireAll()) {
-            closeResources(expired.id());
-        }
-    }
+    /** What one reap deleted, handed from the listener to the close that triggered it. */
+    private record ReapSummary(int probes, int trackers, boolean attachReleased) {}
 
     /** Registers one more scope as holding the session open. */
     private void addHolder(int scope) {

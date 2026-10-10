@@ -216,3 +216,37 @@ fact-sheet bullet is represented after one restored clause; the Mental model and
 worded (prose-only overlap 5.7%, longest shared non-signature run 11 words); all source anchors spot-checked land
 on the members the cells name. `python3 docs/kb/tools/kb_check.py` -> **PASS — 15 topic files, 0 failures, 0
 warnings**; `wc -c` -> **8169** <= 8192.
+
+---
+
+## Addendum 2026-10-10 — PayloadTaps observation seam (data-flow tap groundwork)
+
+**Change.** Added the tap to the API this topic owns:
+
+- `Packages & imports` payload line now names `PayloadTaps`.
+- New `API quick reference` row: `PayloadTaps.get()`/`set(PayloadTap)` — one `volatile` field, null in
+  production and set only by the harness; the handler reads it once, tests it, and calls it before the payload's
+  own `handle` (`PayloadTaps.java:30,35,44`).
+
+**Anchors re-pointed** (the handlers gained the tap call, so their line ranges moved):
+
+- `ClientPayloadInfo.java:15-29` -> `ClientPayloadInfo.java:23-35` (the payload row's handler/registerPlay
+  clause; `create` still `15-21`).
+- `ServerPayloadInfo.java:23-29` -> `ServerPayloadInfo.java:23-33` (the last contract bullet).
+
+**Byte swap (no fact dropped).** The file was 8178 B against the 8192 cap — 14 B of headroom for a ~190 B row.
+Room came from prose-only compression, all facts intact: the mental model ("plain", "inside a payload",
+"written as one frame shape:", "process-wide state ... never recycled", the `RFB` shorthand now the bare name
+the imports line already fully qualifies), the import note, the registration lead-in, and wording inside the
+`ExposeFrame`/`ExposeKind`/`ExposeGates-host` cells and three pitfall bullets. The one list compaction,
+`ExposeFrame.writeFull/writeChanges/writeReversed/read/readReversed(RFB…)`, names the same five members.
+`wc -c` -> **8177 B** <= 8192, net -1 B.
+
+**Why the tap is documented here and not a new topic.** It is `api/network/payload`'s fifth public type and its
+call site is the two `*PayloadInfo.handler()` bodies this topic already owns; the manifest entry
+(`dev.vfyjxf.cloudlib.api.network.payload: 07-network-payloads.md`) is unchanged.
+
+**Residual risk.** The row states the zero-cost contract ("null in production and set only by the harness") but
+not the "tap runs before `handle` and nothing catches its exception" half; at 15 B of headroom there was no room
+for both, and the "before `handle`" ordering is the load-bearing part. The full contract lives in
+`PayloadTaps`'s class javadoc.

@@ -119,3 +119,12 @@ packages require and now maps `dev.vfyjxf.cloudlib.uitest` to both `07-integrati
 
 Byte accounting: 8233 → **9281** (+1048). `python3 docs/kb-uitest/tools/kb_check.py` → PASS, 8 topic
 files, 0 failures / 0 warnings. The new topic reports its own audit in `_review/08-agent-debug-tools.md`.
+
+## Addendum 2026-10-10 — the eleventh topic
+
+The routing table gained one row — "Agent dataflow observation: the `/net` payload taps, the
+`/expose` session introspection and change ring, `/ui/snapshot` + `/ui/diff`, and the
+`AgentRoutesProvider` route SPI" — pointing at the new `11-agent-dataflow.md`. `_manifest.yaml`
+gained the three namespace packages (`dev.vfyjxf.cloudlib.uitest.agent.net`, `.expose`, `.snapshot`,
+all mapped to 11) plus one assignment comment; existing entries are unchanged. No rule, gate or
+format statement moved. `kb_check.py` → PASS, 11 topic files, 0 failures, 0 warnings.

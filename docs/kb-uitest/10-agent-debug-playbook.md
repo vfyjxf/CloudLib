@@ -4,7 +4,7 @@
 
 ## Mental model
 
-The surface offers four observation layers at rising cost: static shape (tree/inspect/export — no JVM involvement), sampled values (tick trackers — one reflection read per tick), evented fields (watchpoints — exact per access, at a VM-wide price), and halted flow (breakpoints with frames and locals). A session escalates through them: look, then sample, then watch, then stop. Each layer answers what the cheaper one cannot — a tracker says a value changed, a watchpoint says who wrote it, a breakpoint says with what arguments and locals. Pay for the layer that answers the actual question, and no more.
+The surface offers five observation layers at rising cost: static shape (tree/inspect/export — no JVM involvement), dataflow (net taps, the expose session view and change ring, UI snapshot diff — did the value cross the wire, did the session value move, did the tree change), sampled values (tick trackers — one reflection read per tick), evented fields (watchpoints — exact per access, at a VM-wide price), and halted flow (breakpoints with frames and locals). A session escalates through them: look, trace the flow, then sample, then watch, then stop. Each layer answers what the cheaper one cannot — a snapshot diff says the UI changed, a tracker says a value changed, a watchpoint says who wrote it, a breakpoint says with what arguments and locals. Pay for the layer that answers the actual question, and no more.
 
 ## Packages & imports
 
@@ -16,6 +16,9 @@ None — the playbook drives HTTP routes, not Java API. The route facts live in 
 | --- | --- | --- | --- |
 | What is on screen, where, in what state | `/ui/export` → `/ui/inspect` | nothing | route, geometry, layout, state |
 | Which element the user means | the picker (`/picker/start`) | nothing | route + cropped screenshot |
+| Did the payload carrying this value reach the client | `POST /net/tap` then `/net/packets` | nothing until a payload matches | tick, direction, rendered body |
+| Is the subscription live, and what did it receive | `/expose/sessions` then `/expose/values` | nothing | state/generation/granted, the change history |
+| Did the UI change between two moments | `/ui/snapshot` twice, then `/ui/diff` | nothing | added/removed/changed by route |
 | When does this value change, and to what | `/debug/track` | one read per tick, no session | `from`/`to`/`deltaMs` events |
 | The same, with zero behavior side effects | `/debug/track` with `fieldOnly` | the same | fields only — getters refused |
 | Who writes this field | `/debug/watchpoint` `modify:true` | VM-wide slowdown per hit | writer thread, frames, `currentValue` |
@@ -45,6 +48,7 @@ The reference conversation is `scenario:cloudlib.agentDebug`.
 ## Contracts & pitfalls
 
 - Escalate, don't leap: a watchpoint on a field the render thread touches every frame stalls the game into slideshow; find the writer with one watchpoint hit, remove the watchpoint, and put a method breakpoint on the writer instead ([09](09-agent-jvm-debugger.md) owns the suspension semantics).
+- A "stale UI" question is a dataflow question first: `/net/packets` answers "did the packet land", `/expose/values` "did the session value move", `/ui/diff` "did the tree change" — a JVM layer earns its cost only when one of them says the value arrived but nothing rendered ([11-agent-dataflow.md](11-agent-dataflow.md) owns the routes).
 - `hold:true` freezes the hitting thread until `/debug/resume`; never hold the client thread while anything still needs it (screenshots, `/uitest/run`, the picker) — the request queue behind it stops too.
 - A tracker sees one sample per client tick and compares with `equals`: sub-tick flicker is invisible, and a same-object in-place mutation fires nothing — with `fieldOnly` the tracker is side-effect-free but getter-computed values are out of reach.
 - The event ring holds 500 and evicts oldest; poll with `after=<latestSeq>` every time, and treat a gap as lost history, not as nothing happening.
