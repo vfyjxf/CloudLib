@@ -50,6 +50,9 @@ Each topic carries one H1 title and then seven parts in a fixed sequence. The se
 - One file per topic, and no file above 8192 bytes.
 - Runnable sample sources live in `src/samples/java` and are expected to compile.
 - Samples are cited with `<!-- sample:X#m -->` markers, each paired with one inline skeleton of at most 12 lines.
+- Reuse-first governs code as it does this set: a shared component has exactly one doc home, and a
+  variant is an option row in that entry, never a parallel file — the code-side ladder lives in the
+  workspace `QWEN.md` (reuse-first rule).
 
 ## Gates
 

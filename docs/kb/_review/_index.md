@@ -66,3 +66,13 @@ became a `## Rules the set lives by` section, and the old fenced template block 
 four-arm names match the fact sheet, template semantics intact, all 15 triggers match their files, and
 the prose is 0 % overlapping with the ancestor. Gate state: `kb_check.py` PASS — 15 topic files,
 0 failures, 0 warnings; `wc -c` 6486 ≤ 8192.
+
+---
+
+## 2026-10-09 addendum — reuse-first joins the set rules
+
+Appended, nothing above rewritten. "Rules the set lives by" gains a bullet: a shared component has
+exactly one doc home, a variant is an option row in that entry and never a parallel file, and the
+code-side ladder is pointed at the workspace `QWEN.md` reuse-first rule (the rule text itself stays
+in the workspace file, which must never be committed into this repo — only the pointer is here).
+No routing row, topic file, manifest entry or gate description changed.

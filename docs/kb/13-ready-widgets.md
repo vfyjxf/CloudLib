@@ -69,6 +69,7 @@ PanelWidget demo() {
 - Never push a live value through a setter each frame — pass the supplier (`ProgressBarWidget.java:97`; `InfoBarWidget.java:139`; `HealthPlateWidget.java:97`): a supplied value is read per render, no relayout.
 - A setter's texture never outranks a theme (`ButtonWidget.java:212`; `ToggleWidget.java:135`): most `renderInternal`s take the resolved background, falling back only when the sheet paints none — slot beds need undeclared `background` (`SlotCellWidget.java:216`).
 - Never expect taffy to measure the item cells (`IconRowWidget.java:58`, `SlotGridWidget.java:40`, `ItemStripWidget.java:21`): absolute, each declares its own size in a default style (`IconRowWidget.java:193`; `SlotGridWidget.java:102`) — 23px under `d3`.
+- Never fork a control for a cosmetic delta: restyle in the sheet, or add the option upstream (`ButtonWidget.java:212`).
 
 ## See also
 

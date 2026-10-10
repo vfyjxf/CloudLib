@@ -405,3 +405,12 @@ are owned by `18-item-badges.md` and recorded in its same-date addendum.
 Byte swap: dropping the chip clause took the file 8191 → **8063** B (≤8192, 129 B headroom).
 
 Gate state: `python3 docs/kb/tools/kb_check.py` PASS — 18 topic files, 0 failures, 0 warnings.
+
+---
+
+## 2026-10-09 addendum — reuse-first contract
+
+Appended, nothing above rewritten. Contracts & pitfalls gains one bullet: never fork a control for a
+cosmetic delta — restyle in the sheet or add the option upstream, anchored to `ButtonWidget.java:212`
+(the setter-loses-to-theme line already cited two bullets up). This lands the workspace `QWEN.md`
+reuse-first rule at the exact topic a reader opens before writing a new widget.
