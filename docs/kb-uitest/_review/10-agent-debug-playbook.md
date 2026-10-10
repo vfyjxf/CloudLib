@@ -83,3 +83,14 @@ the layer topics hold them).
   would keep paying JDI prices for wire-grade answers.
 - **Budget.** 10: 6463 → 7460/8192 (`wc -c`). `kb_check.py` PASS, 11 topic files, 0 failures,
   0 warnings.
+
+## Addendum 2026-10-10 — the advanced breakpoints join the escalation
+
+- **What.** Four rows joined the question table immediately after the breakpoint row: a condition
+  when a breakpoint fires too often, a logging hit when stopping costs too much, an exception
+  breakpoint when the question is "who throws", and `/debug/eval` when a parked frame must answer a
+  computed question (with the lambda note). The escalation order itself did not change.
+- **Why.** The advanced layer (topic 12) exists so subagents stop re-deriving filters by hand —
+  without table rows the playbook would still route "fires too often" to manual resume loops.
+- **Budget.** 10: 7460 → 8003/8192 (`wc -c`). `kb_check.py` result recorded in the `_index.md`
+  addendum for this batch.

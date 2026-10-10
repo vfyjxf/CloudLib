@@ -23,6 +23,10 @@ None — the playbook drives HTTP routes, not Java API. The route facts live in 
 | The same, with zero behavior side effects | `/debug/track` with `fieldOnly` | the same | fields only — getters refused |
 | Who writes this field | `/debug/watchpoint` `modify:true` | VM-wide slowdown per hit | writer thread, frames, `currentValue` |
 | Does this method run, with what arguments | `/debug/breakpoint` by method | near zero once ARMED | hit event, innermost locals |
+| The same, but only when a predicate holds | the breakpoint's `condition` | one evaluation per hit | filtered events, zero noise |
+| Trace a value without stopping the game | the breakpoint's `log` template | one evaluation per hit, never parks | rendered `message` events |
+| Where does this exception type come from | `POST /debug/exception` with a glob | per matching throw | thrower location, `caught` flag |
+| Compute ad hoc against a parked frame | `/debug/eval` (lambdas work via `compile`) | one evaluation | the value and its tier |
 | Why is the state wrong at this line | breakpoint `hold:true` → `/debug/frames` → `/debug/resume` | parks the hitting thread | full frozen snapshot |
 | Every single write to a hot field | watchpoint first, then re-aim at the writer it names | heavy | the escalation answer itself |
 | Whether a fix works | a `scenario:` in the harness, not more debugging | free to rerun | a permanent regression check |

@@ -153,3 +153,16 @@ wording ("A probe is PENDING until its class prepares", "the rest of the surface
 PASS, 0 failures, 0 warnings; the removed backticked `DebugScopes` was the only warning (now
 `AgentScopes`, declared in the harness root). 08 was left alone: nothing in it became false and it has
 3 bytes of headroom.
+
+## Addendum 2026-10-10 — pointer to the twelfth topic, byte swap only
+
+- **What.** The See-also block gained a pointer to `12-agent-jvm-eval.md` (condition/log/exception
+  breakpoints, `/debug/eval`); four pitfall bullets and the two existing See-also lines were
+  compressed to pay for it. No fact was removed — the compressions only dropped connective phrasing
+  ("is released" → "releases", "the sequence" → "it", "held previous sample" → "previous sample",
+  "rather than null" kept, connective commas → semicolons/parentheses).
+- **Why.** The new breakpoint parameters and the eval surface live in 12; a reader who stops at 09
+  would not know conditions, logging hits, exception probes or `/debug/eval` exist. 09 had 23 bytes
+  of headroom, so the pointer was funded by compression rather than a rewrite.
+- **Budget.** 09: 8169 → 8190/8192 (`wc -c`). `kb_check.py` result recorded in the `_index.md`
+  addendum for this batch.

@@ -253,6 +253,12 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.7.1'
     testImplementation "net.neoforged:testframework:${project.neo_version}"
     testImplementation 'com.palantir.javapoet:javapoet:0.6.0'
+    // the expression evaluator's parser (agent/eval): harness-only — uitestMod compiles against it
+    // and the dev runs carry it on the runtime classpath, but nothing jarJars it, so the shipped
+    // artifact never sees it and verifyHarnessIsolation stays green.
+    uitestModImplementation 'com.github.javaparser:javaparser-core:3.26.2'
+    additionalRuntimeClasspath 'com.github.javaparser:javaparser-core:3.26.2'
+    testImplementation 'com.github.javaparser:javaparser-core:3.26.2'
     // the harness engine lives in the dev-only mod source set now; the unit tests still compile and
     // run against its classes. Only classesDirs rides the test classpath - the harness mod's
     // resources carry a second neoforge.mods.toml, and a duplicate breaks mod discovery.

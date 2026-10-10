@@ -3,13 +3,14 @@ package dev.vfyjxf.cloudlib.uitest.agent;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The in-process JVM debugger behind the {@code /debug/*} HTTP routes: JDI breakpoints and
- * watchpoints on this very JVM, a stored stack-and-locals snapshot per hit, and Minecraft-side
- * value trackers that ride the client tick instead of the debugger.
+ * The in-process JVM debugger behind the {@code /debug/*} HTTP routes: JDI breakpoints,
+ * watchpoints and exception probes on this very JVM, a stored stack-and-locals snapshot per hit,
+ * expression evaluation in a parked thread's frame, and Minecraft-side value trackers that ride the
+ * client tick instead of the debugger.
  *
- * <p><b>Two halves with different requirements.</b> Breakpoints, watchpoints and event snapshots
- * need a debugger transport, which the JVM only offers when it was launched with one (see
- * {@link #attach(Integer, String)}); value trackers are plain reflection over the client's own
+ * <p><b>Two halves with different requirements.</b> Breakpoints, watchpoints, exception probes and
+ * event snapshots need a debugger transport, which the JVM only offers when it was launched with one
+ * (see {@link #attach(Integer, String)}); value trackers are plain reflection over the client's own
  * objects and work whether or not a session is attached. Every call that needs a session answers
  * {@link AgentErrors#notRunning} while there is none.
  *
@@ -100,9 +101,18 @@ public interface DebugService {
      *
      * @param hold {@code true} to keep the hitting thread suspended until a resume,
      *     {@code false} to capture the snapshot and release it immediately
-     * @return {@code {id, state}}, where {@code state} is {@code PENDING} while the class is not
-     *     loaded yet, {@code ARMED} once its location is bound, and {@code FAILED} (with an
-     *     {@code error} member) when the class did load but could not be resolved
+     * @param condition an expression the hit is filtered on, or {@code null} for an unconditional
+     *     breakpoint. A hit the condition renders JSON {@code false} for is not recorded and its
+     *     thread is released; a condition that cannot be evaluated keeps the hit (fail-open) and is
+     *     reported on the event as {@code conditionError}
+     * @param log a log template evaluated at the hit, written to the event's {@code message}, or
+     *     {@code null} for none. A breakpoint that logs never holds its thread, whatever {@code hold}
+     *     says
+     * @param logHit {@code true} to append {@code hit at class.method:line} to that same message
+     * @return {@code {id, condition, log, logHit, state}}, where {@code state} is {@code PENDING}
+     *     while the class is not loaded yet, {@code ARMED} once its location is bound, and
+     *     {@code FAILED} (with an {@code error} member) when the class did load but could not be
+     *     resolved
      */
     AgentResult addBreakpoint(
         @Nullable Integer scope,
@@ -110,7 +120,10 @@ public interface DebugService {
         String className,
         @Nullable Integer line,
         @Nullable String method,
-        boolean hold
+        boolean hold,
+        @Nullable String condition,
+        @Nullable String log,
+        boolean logHit
     );
 
     /**
@@ -123,6 +136,40 @@ public interface DebugService {
 
     /** Every breakpoint {@code scope} owns, with its state. */
     AgentResult breakpoints(@Nullable Integer scope, @Nullable String token);
+
+    /**
+     * Registers an exception probe: a request that fires when a matching exception is thrown or
+     * caught, without naming a line or a location to arm. Unlike a breakpoint it is armed at once,
+     * because a JDI class filter matches classes as they load.
+     *
+     * @param className the class glob to watch — {@code *} is a wildcard, so {@code com.foo.*} watches
+     *     a package and a name without one matches any class containing that text
+     * @param caught {@code true} to report where an exception is caught
+     * @param uncaught {@code true} to report where it propagates out of a thread; with both, a throw
+     *     is reported at each end
+     * @param hold {@code true} to keep the throwing thread suspended until a resume
+     * @return {@code {id, className, caught, uncaught, hold, state}}, or
+     *     {@link AgentErrors#badRequest} when {@code className} is blank
+     */
+    AgentResult addException(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String className,
+        boolean caught,
+        boolean uncaught,
+        boolean hold
+    );
+
+    /**
+     * Deletes one exception probe and its request.
+     *
+     * @return the remaining exception probes of {@code scope}, or {@link AgentErrors#notFound} for an
+     *     unknown id or one another scope owns
+     */
+    AgentResult removeException(@Nullable Integer scope, @Nullable String token, int id);
+
+    /** Every exception probe {@code scope} owns, with its state. */
+    AgentResult exceptions(@Nullable Integer scope, @Nullable String token);
 
     /**
      * Registers an access and/or modification watchpoint on a field, on the same
@@ -178,6 +225,33 @@ public interface DebugService {
      * @return {@code {resumed:n}}
      */
     AgentResult resume(@Nullable Integer scope, @Nullable String token);
+
+    /**
+     * Evaluates an expression in the frame of a thread a {@code hold} probe has parked. The thread
+     * stays parked for the whole call and after it — a frame is only readable while its thread is
+     * stopped — so the caller releases it with {@link #resume(Integer, String)} when done.
+     *
+     * @param expression the expression to evaluate, in the debugger's own expression language
+     * @param threadId the parked thread to evaluate on, or {@code null} for the most recently parked
+     *     thread of {@code scope}; a thread another scope parked is never chosen
+     * @param frame which frame of that thread to evaluate against, {@code 0} being the innermost
+     * @param allowInvoke permit method calls, which run real code in the debuggee
+     * @param compile force the snippet-compiler tier; a lambda or method reference selects it anyway
+     * @return {@code {value, error, tier, threadId, frame}}, where exactly one of {@code value} and
+     *     {@code error} is set — an expression that cannot be evaluated is answered {@code ok} with
+     *     its error, because it is data the caller asked about — or {@link AgentErrors#badRequest}
+     *     when {@code scope} holds no thread, the thread is not suspended, or the frame does not
+     *     exist
+     */
+    AgentResult evaluate(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String expression,
+        @Nullable Long threadId,
+        int frame,
+        boolean allowInvoke,
+        boolean compile
+    );
 
     /**
      * Registers a tick-polled value tracker: once per client tick the {@code root} object is

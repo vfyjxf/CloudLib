@@ -46,14 +46,13 @@ public final class DevtoolsSnapshotScenario {
                 .check("the overlay reports itself open", () -> overlay().isOpen()).frames(30)
                 .screenshot("devtoolsOpen")
                 .action("select the secondary button", DevtoolsSnapshotScenario::selectSecondary).frames(30)
-                .screenshot("devtoolsSelected")
-                .teardown(() -> build.action("close the overlay and the probe screen", context -> {
+                .screenshot("devtoolsSelected").teardown(() -> {
                     Screen current = Minecraft.getInstance().screen;
                     if (current instanceof ProbeScreen probe) {
                         Scenes.sceneOf(probe).debugOverlay().close();
                     }
                     Minecraft.getInstance().setScreen(null);
-                }));
+                });
     }
 
     private static DebugOverlay overlay() {

@@ -165,6 +165,7 @@ public final class DebugServiceImpl implements DebugService {
             entry.addProperty("ttlSeconds", scope.ttlMs() / 1000L);
             entry.addProperty("breakpoints", live == null ? 0 : live.breakpointCount(id));
             entry.addProperty("watchpoints", live == null ? 0 : live.watchpointCount(id));
+            entry.addProperty("exceptions", live == null ? 0 : live.exceptionCount(id));
             entry.addProperty("tracks", tracker.count(id));
             entry.addProperty("attachHeld", isHeld(id));
             array.add(entry);
@@ -270,14 +271,19 @@ public final class DebugServiceImpl implements DebugService {
         String className,
         @Nullable Integer line,
         @Nullable String method,
-        boolean hold
+        boolean hold,
+        @Nullable String condition,
+        @Nullable String log,
+        boolean logHit
     ) {
         Integer owned = scopeOrNull(scope, token);
         if (owned == null) {
             return scopeNotFound();
         }
         DebugSession live = openSession();
-        return live == null ? notRunning() : live.addBreakpoint(owned, className, line, method, hold);
+        return live == null
+                ? notRunning()
+                : live.addBreakpoint(owned, className, line, method, hold, condition, log, logHit);
     }
 
     @Override
@@ -298,6 +304,43 @@ public final class DebugServiceImpl implements DebugService {
         }
         DebugSession live = openSession();
         return live == null ? notRunning() : live.breakpoints(owned);
+    }
+
+    @Override
+    public AgentResult addException(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String className,
+        boolean caught,
+        boolean uncaught,
+        boolean hold
+    ) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        DebugSession live = openSession();
+        return live == null ? notRunning() : live.addException(owned, className, caught, uncaught, hold);
+    }
+
+    @Override
+    public AgentResult removeException(@Nullable Integer scope, @Nullable String token, int id) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        DebugSession live = openSession();
+        return live == null ? notRunning() : live.removeException(owned, id);
+    }
+
+    @Override
+    public AgentResult exceptions(@Nullable Integer scope, @Nullable String token) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        DebugSession live = openSession();
+        return live == null ? notRunning() : live.exceptions(owned);
     }
 
     @Override
@@ -372,6 +415,24 @@ public final class DebugServiceImpl implements DebugService {
             return scopeNotFound();
         }
         return live.resume(scope);
+    }
+
+    @Override
+    public AgentResult evaluate(
+        @Nullable Integer scope,
+        @Nullable String token,
+        String expression,
+        @Nullable Long threadId,
+        int frame,
+        boolean allowInvoke,
+        boolean compile
+    ) {
+        Integer owned = scopeOrNull(scope, token);
+        if (owned == null) {
+            return scopeNotFound();
+        }
+        DebugSession live = openSession();
+        return live == null ? notRunning() : live.eval(owned, threadId, frame, expression, allowInvoke, compile);
     }
 
     @Override

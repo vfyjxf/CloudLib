@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.uitest.agent.debug;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.sun.jdi.AbsentInformationException;
 import com.sun.jdi.Bootstrap;
@@ -24,10 +25,14 @@ import com.sun.jdi.event.ClassPrepareEvent;
 import com.sun.jdi.event.Event;
 import com.sun.jdi.event.EventQueue;
 import com.sun.jdi.event.EventSet;
+import com.sun.jdi.event.ExceptionEvent;
 import com.sun.jdi.event.ModificationWatchpointEvent;
 import com.sun.jdi.event.WatchpointEvent;
 import com.sun.jdi.request.EventRequest;
+import dev.vfyjxf.cloudlib.uitest.agent.AgentErrors;
 import dev.vfyjxf.cloudlib.uitest.agent.AgentResult;
+import dev.vfyjxf.cloudlib.uitest.agent.eval.EvalEngine;
+import dev.vfyjxf.cloudlib.uitest.agent.eval.EvalOutcome;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -38,6 +43,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 /**
  * One attached debugger session: the JDI mirror of this same JVM, the probe registry bound to it,
@@ -54,6 +68,11 @@ import java.util.Map;
  * {@link DebugEventLog} while that thread is stopped, and the thread is then released unless the
  * probe asked to hold it, in which case it is parked here until a resume: {@link #resumeAll()}
  * releases every parked thread, {@link #resume(int)} only the ones parked by one scope's probes.
+ * A conditional breakpoint whose condition is false never becomes a hit at all — nothing is stored
+ * and the thread is released — and a logging breakpoint never holds, because the reason to ask for a
+ * message instead of a snapshot is that the program should keep moving. A parked thread is also what
+ * {@link #eval(int, Long, int, String, boolean, boolean)} evaluates against, so holding is the one
+ * way a caller gets an expression evaluated in a live frame.
  * Nothing ever suspends the whole VM: the agent surface answers HTTP on other threads and the
  * client thread is frequently the hitting thread, so a global suspend would wedge the debugger's
  * own control path.
@@ -77,6 +96,13 @@ public final class DebugSession {
     /** Frames captured per hit, innermost first. */
     private static final int maxFrames = 8;
 
+    /** How long one capture-time JDI read may block before the event is recorded without it. */
+    private static final long captureReadTimeoutMs = 3000;
+
+    /** What an eval answers when the caller's scope holds no thread to evaluate against. */
+    static final String noHeldThread = "no held thread — set a hold breakpoint first "
+            + "(the hitting thread is parked only while a hold probe owns it)";
+
     private final VirtualMachine vm;
 
     private final int jdwpPort;
@@ -89,6 +115,15 @@ public final class DebugSession {
 
     /** The threads a {@code hold} probe parked, each with the scope of the probe that parked it. */
     private final Map<ThreadReference, Integer> held = new LinkedHashMap<>();
+
+    /**
+     * Runs capture-time JDI reads so the reader thread never follows a JDWP round trip into a
+     * permanent block (observed live: the lazy SourceDebugExtension fetch inside
+     * {@code Location.lineNumber} wedged on an exception hit whose thread was suspended
+     * mid-throw). A wedged read is abandoned after {@link #captureReadTimeoutMs}; its worker
+     * leaks blocked on a daemon thread while the event is recorded without the data.
+     */
+    private final ExecutorService capturePool = Executors.newCachedThreadPool(new CaptureThreadFactory());
 
     private volatile boolean closed;
 
@@ -136,13 +171,17 @@ public final class DebugSession {
         return !closed;
     }
 
-    /** {@code {attached, jdwpPort, breakpoints, watchpoints}} — the session's own half of status. */
+    /**
+     * {@code {attached, jdwpPort, breakpoints, watchpoints, exceptions}} — the session's own half of
+     * status.
+     */
     public JsonObject status(int scope) {
         JsonObject data = new JsonObject();
         data.addProperty("attached", true);
         data.addProperty("jdwpPort", jdwpPort);
         data.add("breakpoints", probes.breakpointsArray(scope));
         data.add("watchpoints", probes.watchpointsArray(scope));
+        data.add("exceptions", probes.exceptionsArray(scope));
         return data;
     }
 
@@ -152,9 +191,12 @@ public final class DebugSession {
         String className,
         @Nullable Integer line,
         @Nullable String method,
-        boolean hold
+        boolean hold,
+        @Nullable String condition,
+        @Nullable String log,
+        boolean logHit
     ) {
-        return probes.addBreakpoint(scope, className, line, method, hold);
+        return probes.addBreakpoint(scope, className, line, method, hold, condition, log, logHit);
     }
 
     /** Deletes one breakpoint owned by {@code scope}. */
@@ -170,6 +212,26 @@ public final class DebugSession {
     /** How many breakpoints {@code scope} owns. */
     public int breakpointCount(int scope) {
         return probes.breakpointCount(scope);
+    }
+
+    /** Registers an exception probe for {@code scope}; see {@link DebugProbes#addException}. */
+    public AgentResult addException(int scope, String className, boolean caught, boolean uncaught, boolean hold) {
+        return probes.addException(scope, className, caught, uncaught, hold);
+    }
+
+    /** Deletes one exception probe owned by {@code scope}. */
+    public AgentResult removeException(int scope, int id) {
+        return probes.removeException(scope, id);
+    }
+
+    /** Every exception probe owned by {@code scope}. */
+    public AgentResult exceptions(int scope) {
+        return AgentResult.ok(probes.exceptionsResponse(scope));
+    }
+
+    /** How many exception probes {@code scope} owns. */
+    public int exceptionCount(int scope) {
+        return probes.exceptionCount(scope);
     }
 
     /** Registers a watchpoint for {@code scope}; see {@link DebugProbes#addWatchpoint}. */
@@ -220,6 +282,73 @@ public final class DebugSession {
     }
 
     /**
+     * Evaluates an expression in the frame of a thread this session parked. The thread stays parked
+     * for the whole call — it has to be, since a frame is only readable and an invocation only valid
+     * while the thread is stopped — and is released by a later {@link #resume(int)}.
+     *
+     * @param threadId the parked thread asked for, or {@code null} for the most recently parked one
+     *     of {@code scope}
+     * @param frameIndex which frame of that thread to evaluate against, {@code 0} being the innermost
+     * @param allowInvoke permit tier-1 method calls, which run real code in the debuggee
+     * @param compile force the snippet-compiler tier, which the evaluator also chooses on its own for
+     *     a lambda or method reference
+     * @return {@code {value, error, tier, threadId, frame}} — an expression the evaluator could not
+     *     resolve is data here, not a failure, so this answers {@code ok} either way; a thread or
+     *     frame that does not exist answers {@link AgentErrors#badRequest}
+     */
+    public AgentResult eval(
+        int scope,
+        @Nullable Long threadId,
+        int frameIndex,
+        String expression,
+        boolean allowInvoke,
+        boolean compile
+    ) {
+        ThreadReference thread = heldThread(scope, threadId);
+        if (thread == null) {
+            return AgentResult.error(AgentErrors.badRequest, noHeldThread);
+        }
+        StackFrame frame;
+        try {
+            frame = thread.frame(frameIndex);
+        } catch (IncompatibleThreadStateException e) {
+            return AgentResult.error(AgentErrors.badRequest, "the held thread is not suspended: " + e);
+        } catch (IndexOutOfBoundsException e) {
+            return AgentResult.error(
+                AgentErrors.badRequest,
+                "frame " + frameIndex + " does not exist on thread " + thread.uniqueID()
+            );
+        }
+        EvalOutcome outcome = EvalEngine.evaluate(frame, thread, expression, allowInvoke, compile);
+        JsonObject data = new JsonObject();
+        data.add("value", outcome.value() == null ? JsonNull.INSTANCE : outcome.value());
+        data.addProperty("error", outcome.error());
+        data.addProperty("tier", outcome.tier());
+        data.addProperty("threadId", thread.uniqueID());
+        data.addProperty("frame", frameIndex);
+        return AgentResult.ok(data);
+    }
+
+    /**
+     * The parked thread {@code scope} should evaluate against: the one with the requested id, or the
+     * last one this scope parked. Another scope's parked threads are never candidates — the parking
+     * map is shared, but the ownership rule of {@link DebugProbes} applies to it too.
+     */
+    private @Nullable ThreadReference heldThread(int scope, @Nullable Long threadId) {
+        List<HeldThreads.Parked> parked = new ArrayList<>();
+        Map<Long, ThreadReference> byId = new LinkedHashMap<>();
+        synchronized (held) {
+            for (Map.Entry<ThreadReference, Integer> entry : held.entrySet()) {
+                long id = entry.getKey().uniqueID();
+                parked.add(new HeldThreads.Parked(id, entry.getValue()));
+                byId.put(id, entry.getKey());
+            }
+        }
+        HeldThreads.Parked picked = HeldThreads.pick(parked, scope, threadId);
+        return picked == null ? null : byId.get(picked.threadId());
+    }
+
+    /**
      * Ends the session: deletes every probe request, releases held threads, closes the connection
      * and stops the reader. The debuggee itself keeps running — the JDWP listener was started by
      * whoever launched this JVM, not by the debugger.
@@ -234,6 +363,7 @@ public final class DebugSession {
             // Already gone; the point was to let it go.
         }
         reader.interrupt();
+        capturePool.shutdownNow();
         logger.info("[agent] debug session on 127.0.0.1:{} detached", jdwpPort);
     }
 
@@ -356,9 +486,10 @@ public final class DebugSession {
     }
 
     /**
-     * Handles one event and reports whether its thread has to stay suspended. Only a breakpoint can
-     * ask for that: a watchpoint's schema carries no hold flag, and a class preparation is pure
-     * bookkeeping that must never stop the thread that triggered the load.
+     * Handles one event and reports whether its thread has to stay suspended. A breakpoint may ask
+     * for that (unless it logs), and so may an exception probe; a watchpoint's schema carries no
+     * hold flag, and a class preparation is pure bookkeeping that must never stop the thread that
+     * triggered the load.
      */
     private boolean handle(Event event, List<EventRequest> reArm) {
         if (event instanceof ClassPrepareEvent prepared) {
@@ -378,6 +509,29 @@ public final class DebugSession {
         if (event instanceof BreakpointEvent breakpoint) {
             return capture(DebugEventLog.kindBreakpoint, breakpoint.request(), breakpoint.thread(), new JsonObject());
         }
+        if (event instanceof ExceptionEvent exception) {
+            // Front-end exception-class filtering: a probe armed with a wildcard or a not-yet-loaded
+            // name has an unfiltered request (the VM only filters an exact loaded type), so the
+            // thrown type's name is matched here before the hit costs a capture.
+            String nameFilter = probes.exceptionNameFilter(exception.request());
+            if (nameFilter != null) {
+                String thrown;
+                try {
+                    thrown = exception.exception().type().name();
+                } catch (RuntimeException collected) {
+                    return false;
+                }
+                if (!ClassGlob.matches(nameFilter, thrown)) {
+                    return false;
+                }
+            }
+            return capture(
+                DebugEventLog.kindException,
+                exception.request(),
+                exception.thread(),
+                exceptionExtra(exception)
+            );
+        }
         return false;
     }
 
@@ -385,6 +539,13 @@ public final class DebugSession {
      * Stores one hit: which probe fired, where, on which thread, and the top frames with their
      * visible locals. The capture happens here, while the hitting thread is still stopped, because
      * a frame and its locals cannot be read once it runs again.
+     *
+     * <p>A conditional breakpoint is filtered first, on that same suspended thread: a condition that
+     * renders false drops the hit before anything is recorded — the alternative would leave an event
+     * for a hit the caller explicitly said not to report — while a condition that cannot be evaluated
+     * is attached to the event as {@code conditionError} and the hit is kept. Only once the condition
+     * has let the hit through is a logging breakpoint's message rendered, and it is rendered here
+     * rather than later because reading the frame it may name needs the thread stopped.
      *
      * @return whether the hit asked for its thread to stay suspended
      */
@@ -395,20 +556,113 @@ public final class DebugSession {
         payload.addProperty("probeId", hit == null ? -1 : hit.probeId());
         payload.addProperty("thread", threadName(thread));
         payload.addProperty("threadId", thread.uniqueID());
-        JsonArray frames = frames(thread);
+        boolean logging = false;
+        if (hit != null && hit.condition() != null) {
+            payload.addProperty("condition", hit.condition());
+        }
+        if (hit != null && (hit.condition() != null || hit.log() != null || hit.logHit())) {
+            BreakpointGate.Decision decision = boundedOrNull("gate", () -> {
+                StackFrame top = topFrame(thread);
+                // A thread with no frame to read (native, or an empty stack) has nothing to evaluate
+                // the condition against, so it is treated as absent — the hit stands with no
+                // conditionError.
+                @Nullable
+                String condition = top == null ? null : hit.condition();
+                return BreakpointGate.decide(
+                    condition,
+                    hit.log(),
+                    hit.logHit(),
+                    top == null ? null : topLocation(top),
+                    expression -> EvalEngine.evaluate(top, thread, expression, false, false)
+                );
+            }, payload);
+            if (decision == null) {
+                // The gate read wedged or failed outright: fail open, as a broken condition does —
+                // the hit is recorded, unfiltered and unlogged, with the reason attached.
+                payload.addProperty(
+                    "conditionError",
+                    "the condition/log read timed out or failed; the hit is kept, unfiltered"
+                );
+            } else {
+                if (decision.skip()) {
+                    return false;
+                }
+                logging = decision.logging();
+                if (decision.conditionError() != null) {
+                    payload.addProperty("conditionError", decision.conditionError());
+                }
+                if (decision.message() != null) {
+                    payload.addProperty("message", decision.message());
+                }
+            }
+        }
+        JsonArray frames = bounded("frames", () -> frames(thread), new JsonArray(), payload);
         payload.add("location", location(frames));
         payload.add("frames", frames);
         for (String name : extra.keySet()) {
             payload.add(name, extra.get(name));
         }
         events.record(kind, scope, payload);
-        if (hit == null || !hit.hold()) {
+        if (hit == null || !hit.hold() || logging) {
             return false;
         }
         synchronized (held) {
             held.putIfAbsent(thread, scope);
         }
         return true;
+    }
+
+    /**
+     * Runs one capture-time JDI read on the capture pool and waits up to
+     * {@link #captureReadTimeoutMs}. On timeout the read is abandoned — the interrupt cannot reach
+     * a thread parked in a JDWP reply wait, so its worker stays blocked on a daemon thread — the
+     * payload's {@code captureTimeout} names the read, and the event is recorded with
+     * {@code fallback} in place of the data. A read that fails outright degrades the same way:
+     * an event with a hole beats no event and a dead reader.
+     */
+    private <T> T bounded(String what, Supplier<T> read, T fallback, JsonObject payload) {
+        T out = boundedOrNull(what, read, payload);
+        return out == null ? fallback : out;
+    }
+
+    /**
+     * {@link #bounded} without a fallback: timeout and failure answer null, and the payload marks
+     * which it was.
+     */
+    private <T> @Nullable T boundedOrNull(String what, Supplier<T> read, JsonObject payload) {
+        Future<T> future = capturePool.submit(read::get);
+        try {
+            return future.get(captureReadTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            logger.warn(
+                "[agent] capture read '{}' blocked past {}ms; the event is recorded without it",
+                what,
+                captureReadTimeoutMs
+            );
+            payload.addProperty("captureTimeout", what);
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException e) {
+            logger.warn("[agent] capture read '{}' failed: {}", what, String.valueOf(e.getCause()));
+            payload.addProperty("captureError", what + ": " + e.getCause());
+            return null;
+        }
+    }
+
+    /** Daemon, numbered capture workers so a wedged one is recognizable in a thread dump. */
+    private static final class CaptureThreadFactory implements ThreadFactory {
+
+        private final AtomicInteger sequence = new AtomicInteger();
+
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "cloudlib-debug-capture-" + sequence.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
     }
 
     private JsonArray frames(ThreadReference thread) {
@@ -482,6 +736,37 @@ public final class DebugSession {
         }
         extra.add("currentValue", ValueRenderer.render(current, false));
         return extra;
+    }
+
+    /**
+     * The exception half of a hit's payload. {@code exceptionClass} is the thrown type,
+     * {@code throwClass}/{@code throwMethod}/{@code throwLine} say where it came from, and
+     * {@code caught} separates a throw that was caught from one that left its thread.
+     */
+    private static JsonObject exceptionExtra(ExceptionEvent event) {
+        JsonObject extra = new JsonObject();
+        extra.addProperty("exceptionClass", event.exception().referenceType().name());
+        Location throwLocation = event.location();
+        extra.addProperty("throwClass", throwLocation.declaringType().name());
+        extra.addProperty("throwMethod", throwLocation.method().name());
+        extra.addProperty("throwLine", lineNumber(throwLocation));
+        extra.addProperty("caught", event.catchLocation() != null);
+        return extra;
+    }
+
+    /** The innermost frame of a suspended thread, or {@code null} when it has none to read. */
+    private static @Nullable StackFrame topFrame(ThreadReference thread) {
+        try {
+            return thread.frameCount() > 0 ? thread.frame(0) : null;
+        } catch (IncompatibleThreadStateException | IndexOutOfBoundsException e) {
+            return null;
+        }
+    }
+
+    /** A frame's own location as {@code class.method:line}, the shape a hit marker reads. */
+    private static String topLocation(StackFrame frame) {
+        Location location = frame.location();
+        return location.declaringType().name() + "." + location.method().name() + ":" + lineNumber(location);
     }
 
     private static @Nullable Value readField(ObjectReference object, Field field) {

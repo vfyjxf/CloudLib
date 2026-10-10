@@ -72,6 +72,15 @@ public final class AgentHttpServer implements AgentTransport {
     /** The page {@code /debug/events} returns when the caller omits {@code limit}. */
     private static final int defaultEventLimit = 200;
 
+    /**
+     * The {@code caught} default of {@code POST /debug/exception}: off, because a probe that also
+     * reported every caught exception would drown the interesting throw in routine control flow.
+     */
+    private static final boolean defaultExceptionCaught = false;
+
+    /** The {@code uncaught} default of {@code POST /debug/exception}: a bare probe watches escapes. */
+    private static final boolean defaultExceptionUncaught = true;
+
     private final Object lock = new Object();
 
     private @Nullable HttpServer server;
@@ -342,7 +351,11 @@ public final class AgentHttpServer implements AgentTransport {
             Integer line = optionalIntField(request, "line");
             String method = optionalStringField(request, "method");
             boolean hold = optionalBoolField(request, "hold", false);
-            return () -> AgentServices.debug().addBreakpoint(scope, token, className, line, method, hold);
+            String condition = optionalStringField(request, "condition");
+            String log = optionalStringField(request, "log");
+            boolean logHit = optionalBoolField(request, "logHit", false);
+            return () -> AgentServices.debug()
+                    .addBreakpoint(scope, token, className, line, method, hold, condition, log, logHit);
         });
         routeDirect("POST", "/debug/breakpoint/remove", (query, body) -> {
             JsonObject request = requireJsonObject(body);
@@ -355,6 +368,41 @@ public final class AgentHttpServer implements AgentTransport {
             Integer scope = optionalInt(query, "scope");
             String token = query.get("token");
             return () -> AgentServices.debug().breakpoints(scope, token);
+        });
+        routeDirect("POST", "/debug/exception", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            String className = requireStringField(request, "className");
+            boolean caught = optionalBoolField(request, "caught", defaultExceptionCaught);
+            boolean uncaught = optionalBoolField(request, "uncaught", defaultExceptionUncaught);
+            boolean hold = optionalBoolField(request, "hold", false);
+            return () -> AgentServices.debug().addException(scope, token, className, caught, uncaught, hold);
+        });
+        routeDirect("POST", "/debug/exception/remove", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            int id = requireIntField(request, "id");
+            return () -> AgentServices.debug().removeException(scope, token, id);
+        });
+        routeDirect("GET", "/debug/exceptions", (query, body) -> {
+            Integer scope = optionalInt(query, "scope");
+            String token = query.get("token");
+            return () -> AgentServices.debug().exceptions(scope, token);
+        });
+        routeDirect("POST", "/debug/eval", (query, body) -> {
+            JsonObject request = requireJsonObject(body);
+            Integer scope = optionalIntField(request, "scope");
+            String token = optionalStringField(request, "token");
+            String expression = requireStringField(request, "expression");
+            Long threadId = optionalLongField(request, "threadId");
+            Integer requestedFrame = optionalIntField(request, "frame");
+            int frame = requestedFrame == null ? 0 : requestedFrame;
+            boolean allowInvoke = optionalBoolField(request, "allowInvoke", false);
+            boolean compile = optionalBoolField(request, "compile", false);
+            return () -> AgentServices.debug()
+                    .evaluate(scope, token, expression, threadId, frame, allowInvoke, compile);
         });
         routeDirect("POST", "/debug/watchpoint", (query, body) -> {
             JsonObject request = requireJsonObject(body);
@@ -632,6 +680,22 @@ public final class AgentHttpServer implements AgentTransport {
             throw new BadRequest("field '" + name + "' is not an integer");
         }
         return value.getAsInt();
+    }
+
+    /**
+     * An optional long field of a request body, or {@code null} when absent or JSON null. A thread
+     * id is a JDI {@code uniqueID}, which is a {@code long}, so the integer reader would silently
+     * truncate the only handle {@code /debug/eval} has on a parked thread.
+     */
+    public static @Nullable Long optionalLongField(JsonObject body, String name) {
+        JsonElement value = body.get(name);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw new BadRequest("field '" + name + "' is not an integer");
+        }
+        return value.getAsLong();
     }
 
     /** An optional boolean field of a request body, falling back when absent or JSON null. */

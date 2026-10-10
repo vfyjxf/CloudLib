@@ -66,7 +66,7 @@ Edit `~/.kimi-code/mcp.json` (same `mcpServers` object as above):
 }
 ```
 
-Restart the host (or reload its MCP servers) and the forty-seven `cloudlib_*` tools appear.
+Restart the host (or reload its MCP servers) and the fifty-one `cloudlib_*` tools appear.
 
 ### Cursor
 
@@ -143,15 +143,19 @@ straight onto query parameters (GET) or a JSON body (POST). Every result is the 
 | `cloudlib_debug_attach` | `POST /debug/attach` | `scope`, `token` |
 | `cloudlib_debug_detach` | `POST /debug/detach` | `scope`, `token` |
 | `cloudlib_debug_status` | `GET /debug/status` | `scope`, `token` |
-| `cloudlib_debug_breakpoint_add` | `POST /debug/breakpoint` | `className` (required), `line`, `method`, `hold` (default `false`), `scope`, `token` |
+| `cloudlib_debug_breakpoint_add` | `POST /debug/breakpoint` | `className` (required), `line`, `method`, `hold` (default `false`), `condition`, `log`, `logHit`, `scope`, `token` |
 | `cloudlib_debug_breakpoint_remove` | `POST /debug/breakpoint/remove` | `id` (required), `scope`, `token` |
 | `cloudlib_debug_breakpoints` | `GET /debug/breakpoints` | `scope`, `token` |
+| `cloudlib_debug_exception` | `POST /debug/exception` | `className` (required; name, `com.foo.*` glob or substring), `caught` (default `false`), `uncaught` (default `true`), `hold` (default `false`), `scope`, `token` |
+| `cloudlib_debug_exception_remove` | `POST /debug/exception/remove` | `id` (required), `scope`, `token` |
+| `cloudlib_debug_exceptions` | `GET /debug/exceptions` | `scope`, `token` |
 | `cloudlib_debug_watchpoint_add` | `POST /debug/watchpoint` | `className` (required), `field` (required), `access`, `modify`, `scope`, `token` |
 | `cloudlib_debug_watchpoint_remove` | `POST /debug/watchpoint/remove` | `id` (required), `scope`, `token` |
 | `cloudlib_debug_watchpoints` | `GET /debug/watchpoints` | `scope`, `token` |
 | `cloudlib_debug_events` | `GET /debug/events` | `after` (cursor seq), `limit` (default 200, max 500), `scope`, `token` |
 | `cloudlib_debug_frames` | `GET /debug/frames` | `event` (required; seq), `scope`, `token` |
 | `cloudlib_debug_resume` | `POST /debug/resume` | `scope`, `token` |
+| `cloudlib_debug_eval` | `POST /debug/eval` | `expression` (required), `threadId`, `frame`, `allowInvoke` (default `false`), `compile` (default `false`), `scope`, `token` |
 | `cloudlib_debug_track_add` | `POST /debug/track` | `name` (required), `root` (required), `path`, `fieldOnly`, `scope`, `token` |
 | `cloudlib_debug_track_remove` | `POST /debug/track/remove` | `name` (required), `scope`, `token` |
 | `cloudlib_debug_tracks` | `GET /debug/tracks` | `scope`, `token` |
@@ -186,13 +190,27 @@ different requirements. The session half needs `cloudlib_debug_attach` first (id
 to the JDWP listener this JVM was launched with — port from the `cloudlib.debug.jdwpPort` system
 property, default 8791) and answers `NOT_RUNNING` for every session-bound call until then:
 `cloudlib_debug_status`, `cloudlib_debug_breakpoint_add` / `_remove` / `cloudlib_debug_breakpoints`,
+`cloudlib_debug_exception` / `_remove` / `cloudlib_debug_exceptions`,
 `cloudlib_debug_watchpoint_add` / `_remove` / `cloudlib_debug_watchpoints`,
-`cloudlib_debug_events`, `cloudlib_debug_frames` and `cloudlib_debug_resume`. A probe returns
-`{id, state}` with `state` `PENDING` until the target class loads, `ARMED` once bound and `FAILED`
-with an `error` when it loaded but could not be resolved; a line breakpoint needs the class to carry
-line-number information, and a watchpoint needs at least one of `access`/`modify`. `hold=true` keeps
-the hitting thread suspended (so a hold on the client thread stalls the game) until
-`cloudlib_debug_resume` — read its snapshot with `cloudlib_debug_frames` first. `cloudlib_debug_events`
+`cloudlib_debug_events`, `cloudlib_debug_frames`, `cloudlib_debug_resume` and `cloudlib_debug_eval`.
+A breakpoint or watchpoint returns `{id, state}` with `state` `PENDING` until the target class loads,
+`ARMED` once bound and `FAILED` with an `error` when it loaded but could not be resolved; a line
+breakpoint needs the class to carry line-number information, and a watchpoint needs at least one of
+`access`/`modify`.
+A breakpoint can also carry `condition` (a boolean expression evaluated per hit — the hit is recorded
+only when it is true), `log` (a message template whose `{expression}` placeholders are rendered once
+per hit; a logging breakpoint never suspends) and `logHit` (record a `hit at class.method:line` per
+hit). `cloudlib_debug_exception` breaks on *throws* rather than on a line, so it arms at once and is
+never `PENDING`: `className` names the **thrown** exception's type — a class name, a `com.foo.*` glob
+or a bare substring — and `caught`/`uncaught` choose which throws are reported (`uncaught` defaults
+true, `caught` false). The name is matched against the thrown type in two layers, because a JDI
+exception-request class filter would restrict the throw *location*'s class instead: an exception
+class that is already loaded goes to the VM as the request's own thrown-type filter (subclasses
+included), while a glob or a not-yet-loaded name is matched on the event against the thrown type's
+name. `hold=true` keeps the hitting (or throwing)
+thread suspended (so a hold on the client thread stalls the game) until `cloudlib_debug_resume` —
+read its snapshot with `cloudlib_debug_frames` first, or evaluate expressions in its frame with
+`cloudlib_debug_eval`. `cloudlib_debug_events`
 is a cursor poll: pass the previous `latestSeq` as `after` (the log is a bounded ring buffer), with
 `limit` defaulting to 200 and capped at 500. The reflection half — `cloudlib_debug_track_add` /
 `_remove` / `cloudlib_debug_tracks` — polls a value path once per client tick and appends a `track`
@@ -201,6 +219,16 @@ zero behavioural side effects, and every change after the first carries `deltaMs
 since that tracker's previous change). It needs **no** session and survives a detach.
 `cloudlib_debug_detach` releases this scope's hold and, once no scope holds it, disconnects and
 forgets the probes and event log.
+
+`cloudlib_debug_eval(expression, threadId?, frame?, allowInvoke?, compile?)` evaluates an expression
+against a **held (parked) thread's frame**, so a hold breakpoint — `hold=true` on a breakpoint or on
+an exception breakpoint — must have hit first; with nothing parked it answers `NOT_RUNNING`, and
+`cloudlib_debug_resume` releases the thread afterwards. Locals and `this` come from the frame and
+field reads ignore Java access control, so private members are in reach. `allowInvoke` permits real
+method calls in the game JVM (they run live code, so leave it false unless the call is what you are
+studying); `compile` forces the javac snippet tier, which is what supports lambdas and method
+references (an expression containing either switches tiers on its own). `threadId` and `frame` pick
+which parked thread and how deep in its stack to evaluate.
 
 **Scopes — the concurrency discipline.** The debugger is one JVM-wide resource (one probe registry,
 one tracker map, one event ring, one session), but several callers — a main agent and its
@@ -214,9 +242,9 @@ concurrently opens its own scope with
   act in that scope. `ttlSeconds` defaults to 600, `0` means never, and anything above 3600 is
   clamped down to it; a scope that stops being touched is reclaimed automatically along with its
   probes and trackers.
-- With scope+token, list and event calls (`status`, `breakpoints`, `watchpoints`, `events`,
-  `frames`, `tracks`) return **only that scope's** resources and events; removing or inspecting
-  another scope's resource answers `NOT_FOUND`, never a distinct "forbidden".
+- With scope+token, list and event calls (`status`, `breakpoints`, `exceptions`, `watchpoints`,
+  `events`, `frames`, `tracks`) return **only that scope's** resources and events; removing or
+  inspecting another scope's resource answers `NOT_FOUND`, never a distinct "forbidden".
 - `attach`/`detach` are reference-counted per scope: one scope's detach releases only its own hold,
   and the session is really disconnected only once every holder has detached or closed.
   `resume` with a scope releases only threads its own probes held; without one it releases every
@@ -431,6 +459,25 @@ curl -s "$BASE/debug/scopes" | python3 -m json.tool
 # 3. close: removes this scope's probes/trackers and releases its attach hold
 curl -s -X POST "$BASE/debug/scope/close" -H 'Content-Type: application/json' \
      -d '{"scope":7,"token":"'"$TOKEN"'"}' | python3 -m json.tool
+```
+
+**Exception breakpoints and frame evaluation** — catch a throw on a glob, then park and evaluate
+
+```bash
+# break on any com.foo.* exception; caught=false/uncaught=true are the defaults, hold parks the thrower
+curl -s -X POST "$BASE/debug/exception" -H 'Content-Type: application/json' \
+     -d '{"className":"com.foo.*","hold":true}' | python3 -m json.tool
+curl -s "$BASE/debug/exceptions" | python3 -m json.tool          # list them, with state
+curl -sG "$BASE/debug/events" -d after=0 -d limit=200 | python3 -m json.tool   # poll: after=last latestSeq
+curl -sG "$BASE/debug/frames" -d event=3 | python3 -m json.tool  # the throw site + locals
+curl -s -X POST "$BASE/debug/exception/remove" -H 'Content-Type: application/json' -d '{"id":2}'
+
+# eval needs a parked thread: a hold breakpoint must have hit first, then eval, then resume
+curl -s -X POST "$BASE/debug/breakpoint" -H 'Content-Type: application/json' \
+     -d '{"className":"dev.vfyjxf.cloudlib.api.ui.Scene","line":120,"hold":true}' | python3 -m json.tool
+curl -s -X POST "$BASE/debug/eval" -H 'Content-Type: application/json' \
+     -d '{"expression":"this.count + 1","allowInvoke":false,"compile":false}' | python3 -m json.tool
+curl -s -X POST "$BASE/debug/resume" -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
 ```
 
 **Network taps** — start a tap, then poll what it captured

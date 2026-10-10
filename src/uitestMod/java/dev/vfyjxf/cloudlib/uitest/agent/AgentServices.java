@@ -254,7 +254,10 @@ public final class AgentServices {
             String className,
             @Nullable Integer line,
             @Nullable String method,
-            boolean hold
+            boolean hold,
+            @Nullable String condition,
+            @Nullable String log,
+            boolean logHit
         ) {
             return unavailable();
         }
@@ -266,6 +269,28 @@ public final class AgentServices {
 
         @Override
         public AgentResult breakpoints(@Nullable Integer scope, @Nullable String token) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult addException(
+            @Nullable Integer scope,
+            @Nullable String token,
+            String className,
+            boolean caught,
+            boolean uncaught,
+            boolean hold
+        ) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult removeException(@Nullable Integer scope, @Nullable String token, int id) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult exceptions(@Nullable Integer scope, @Nullable String token) {
             return unavailable();
         }
 
@@ -303,6 +328,19 @@ public final class AgentServices {
 
         @Override
         public AgentResult resume(@Nullable Integer scope, @Nullable String token) {
+            return unavailable();
+        }
+
+        @Override
+        public AgentResult evaluate(
+            @Nullable Integer scope,
+            @Nullable String token,
+            String expression,
+            @Nullable Long threadId,
+            int frame,
+            boolean allowInvoke,
+            boolean compile
+        ) {
             return unavailable();
         }
 

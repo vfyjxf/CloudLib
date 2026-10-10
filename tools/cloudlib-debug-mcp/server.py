@@ -83,8 +83,10 @@ SERVER_INSTRUCTIONS = (
     "the cloudlib_pick_* trio to let a human click the element they mean. When the client looks "
     "frozen, the cloudlib_jvm_* trio reports threads, memory/GC and frame timing; the "
     "cloudlib_world_* quartet reads blocks, nearby entities and the local player; and the "
-    "cloudlib_debug_* group drives an in-process JDI debug session (breakpoints, watchpoints, "
-    "event snapshots) plus reflection value trackers that need no session. The cloudlib_net_* "
+    "cloudlib_debug_* group drives an in-process JDI debug session (breakpoints — including "
+    "conditional, logging and exception breakpoints — watchpoints, event snapshots and "
+    "expression evaluation against a parked frame) plus reflection value trackers that need no "
+    "session. The cloudlib_net_* "
     "group taps and polls CloudLib network payloads, cloudlib_expose_* reports the client's "
     "expose sessions and their value history, and cloudlib_ui_snapshot/cloudlib_ui_diff capture, "
     "list and difference widget trees. Several callers debugging one client should each open a "
@@ -721,6 +723,9 @@ def _h_debug_breakpoint_add(args):
             line=args.get("line"),
             method=args.get("method"),
             hold=args.get("hold", False),
+            condition=args.get("condition"),
+            log=args.get("log"),
+            logHit=args.get("logHit"),
         ),
     )
 
@@ -735,6 +740,33 @@ def _h_debug_breakpoint_remove(args):
 
 def _h_debug_breakpoints(args):
     return _proxy("GET", "/debug/breakpoints", query={"scope": args.get("scope"), "token": args.get("token")})
+
+
+def _h_debug_exception(args):
+    return _proxy(
+        "POST",
+        "/debug/exception",
+        body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
+            className=args.get("className"),
+            caught=args.get("caught", False),
+            uncaught=args.get("uncaught", True),
+            hold=args.get("hold", False),
+        ),
+    )
+
+
+def _h_debug_exception_remove(args):
+    return _proxy(
+        "POST",
+        "/debug/exception/remove",
+        body=_body(scope=args.get("scope"), token=args.get("token"), id=args.get("id")),
+    )
+
+
+def _h_debug_exceptions(args):
+    return _proxy("GET", "/debug/exceptions", query={"scope": args.get("scope"), "token": args.get("token")})
 
 
 def _h_debug_watchpoint_add(args):
@@ -787,6 +819,22 @@ def _h_debug_frames(args):
 
 def _h_debug_resume(args):
     return _proxy("POST", "/debug/resume", body=_body(scope=args.get("scope"), token=args.get("token")))
+
+
+def _h_debug_eval(args):
+    return _proxy(
+        "POST",
+        "/debug/eval",
+        body=_body(
+            scope=args.get("scope"),
+            token=args.get("token"),
+            expression=args.get("expression"),
+            threadId=args.get("threadId"),
+            frame=args.get("frame"),
+            allowInvoke=args.get("allowInvoke", False),
+            compile=args.get("compile", False),
+        ),
+    )
 
 
 def _h_debug_track_add(args):
@@ -1148,6 +1196,24 @@ _SCHEMA_DEBUG_BREAKPOINT_ADD = _scoped(
             "you can inspect it afterwards; false captures the snapshot and releases it immediately. "
             "A hold on the client thread stalls the game until resume.",
         },
+        "condition": {
+            "type": "string",
+            "description": "A boolean expression evaluated against the hitting frame on every hit; "
+            "the hit is recorded — and, with hold, the thread parked — only when it evaluates true. "
+            "Omit for an unconditional breakpoint.",
+        },
+        "log": {
+            "type": "string",
+            "description": "A message template rendered once per hit and appended to the event log, "
+            "with each {expression} placeholder replaced by that expression's value (e.g. "
+            "'count={this.count} pos={position.x}'). A logging breakpoint never suspends the thread, "
+            "so it never needs a resume. Omit for the normal suspend-and-snapshot breakpoint.",
+        },
+        "logHit": {
+            "type": "boolean",
+            "description": "true records a 'hit at class.method:line' entry in the event log for "
+            "every hit — a cheap always-on trace that needs no resume. Omit for no hit line.",
+        },
     },
     ["className"],
 )
@@ -1161,6 +1227,88 @@ _SCHEMA_DEBUG_BREAKPOINT_REMOVE = _scoped(
         },
     },
     ["id"],
+)
+
+_SCHEMA_DEBUG_EXCEPTION = _scoped(
+    {
+        "className": {
+            "type": "string",
+            "description": "Exception class to break on: a fully qualified class name, a glob like "
+            "'com.foo.*' (or 'com.foo.*Exception'), or a bare substring matched against the thrown "
+            "class's name. Every thrown exception whose class matches is a candidate hit.",
+        },
+        "caught": {
+            "type": "boolean",
+            "default": False,
+            "description": "Break on exceptions that some frame catches. Default false, so caught "
+            "exceptions pass unnoticed unless you ask for them.",
+        },
+        "uncaught": {
+            "type": "boolean",
+            "default": True,
+            "description": "Break on exceptions that propagate uncaught. Default true, so an "
+            "uncaught exception is the case you get by default.",
+        },
+        "hold": {
+            "type": "boolean",
+            "default": False,
+            "description": "true keeps the throwing thread suspended until cloudlib_debug_resume, so "
+            "you can inspect the throw site with cloudlib_debug_frames; false captures the snapshot "
+            "and releases it immediately. A hold on the client thread stalls the game until resume.",
+        },
+    },
+    ["className"],
+)
+
+_SCHEMA_DEBUG_EXCEPTION_REMOVE = _scoped(
+    {
+        "id": {
+            "type": "integer",
+            "description": "Exception breakpoint id from cloudlib_debug_exception or "
+            "cloudlib_debug_exceptions. An unknown id answers NOT_FOUND.",
+        },
+    },
+    ["id"],
+)
+
+_SCHEMA_DEBUG_EXCEPTIONS = _scoped()
+
+_SCHEMA_DEBUG_EVAL = _scoped(
+    {
+        "expression": {
+            "type": "string",
+            "description": "The expression to evaluate, e.g. 'this.count + 1' or "
+            "'position.x > 0 ? \"east\" : \"west\"'. Locals and 'this' come from the parked thread's "
+            "frame; field reads ignore Java access control, so private members are in reach. An "
+            "expression that does not parse is rejected.",
+        },
+        "threadId": {
+            "type": "integer",
+            "description": "JVM thread id (from cloudlib_jvm_threads) of the thread whose parked "
+            "frame to evaluate against. Omit to use the thread the debugger is holding.",
+        },
+        "frame": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Frame index to evaluate against, 0 being the innermost (the hit frame "
+            "itself). Omit for 0.",
+        },
+        "allowInvoke": {
+            "type": "boolean",
+            "default": False,
+            "description": "Permit real method calls on the game JVM while evaluating (e.g. "
+            "'list.size()'). Default false so a probe expression cannot trigger a side effect; field "
+            "reads are always allowed and run no debuggee code.",
+        },
+        "compile": {
+            "type": "boolean",
+            "default": False,
+            "description": "Force the javac snippet tier instead of the interpreter tier. That tier "
+            "supports lambdas and method references (which turn it on by themselves), at the cost of "
+            "compiling and defining a class in the client JVM. Default false.",
+        },
+    },
+    ["expression"],
 )
 
 _SCHEMA_DEBUG_WATCHPOINT_ADD = _scoped(
@@ -1664,8 +1812,12 @@ TOOL_GROUPS = {
             "keeps the hitting thread suspended until cloudlib_debug_resume — a hold on the client "
             "thread stalls the game — while hold=false captures the snapshot and releases it. A line "
             "breakpoint needs the class to carry line-number information (not compiled with -g:none)."
-            " Needs an attached session (NOT_RUNNING otherwise). Pass scope+token so the breakpoint "
-            "belongs to your scope and only you can list or remove it.",
+            " condition makes it conditional (the hit is recorded only when the boolean expression "
+            "is true), log turns it into a logging breakpoint (an event per hit whose {expression} "
+            "placeholders are rendered — it never suspends) and logHit records a plain "
+            "'hit at class.method:line' per hit. Needs an attached session (NOT_RUNNING otherwise). "
+            "Pass scope+token so the breakpoint belongs to your scope and only you can list or "
+            "remove it.",
             _SCHEMA_DEBUG_BREAKPOINT_ADD,
             _h_debug_breakpoint_add,
         ),
@@ -1684,6 +1836,36 @@ TOOL_GROUPS = {
             "an attached session. Returns only the calling scope's breakpoints.",
             _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_breakpoints,
+        ),
+        (
+            "cloudlib_debug_exception",
+            "Set an exception breakpoint on className — a fully qualified class name, a glob like "
+            "'com.foo.*' (or 'com.foo.*Exception'), or a bare substring matched against the thrown "
+            "class's name. caught/uncaught choose which throws are reported (uncaught defaults true, "
+            "caught defaults false), and hold=true parks the throwing thread until "
+            "cloudlib_debug_resume — inspect the throw site with cloudlib_debug_frames — while "
+            "hold=false records the snapshot and releases it. Returns {id, state} with the same "
+            "PENDING/ARMED/FAILED terms as cloudlib_debug_breakpoint_add. Needs an attached session. "
+            "Pass scope+token to own the exception breakpoint.",
+            _SCHEMA_DEBUG_EXCEPTION,
+            _h_debug_exception,
+        ),
+        (
+            "cloudlib_debug_exception_remove",
+            "Delete one exception breakpoint and its request, by the id from "
+            "cloudlib_debug_exception. Returns the remaining exception breakpoints; an unknown id "
+            "answers NOT_FOUND. Needs an attached session. Pass the same scope+token that created "
+            "it; another scope's exception breakpoint is NOT_FOUND here.",
+            _SCHEMA_DEBUG_EXCEPTION_REMOVE,
+            _h_debug_exception_remove,
+        ),
+        (
+            "cloudlib_debug_exceptions",
+            "Every registered exception breakpoint with its id, class pattern, caught/uncaught "
+            "flags and state. Needs an attached session. Returns only the calling scope's exception "
+            "breakpoints.",
+            _SCHEMA_DEBUG_EXCEPTIONS,
+            _h_debug_exceptions,
         ),
         (
             "cloudlib_debug_watchpoint_add",
@@ -1740,6 +1922,21 @@ TOOL_GROUPS = {
             "it, every held thread. Needs an attached session.",
             _SCHEMA_DEBUG_SCOPED_EMPTY,
             _h_debug_resume,
+        ),
+        (
+            "cloudlib_debug_eval",
+            "Evaluate an expression against a held (parked) thread's frame — so a hold breakpoint "
+            "(cloudlib_debug_breakpoint_add hold=true, or a hold exception breakpoint) must have hit "
+            "first; with no parked thread this answers NOT_RUNNING, and cloudlib_debug_resume releases "
+            "it afterwards. Locals and 'this' come from the frame and field reads ignore Java access "
+            "control, so private members are in reach. allowInvoke permits real method calls in the "
+            "game JVM (they run live code, so leave it false unless the call is what you are studying); "
+            "compile forces the javac snippet tier, which is what supports lambdas and method "
+            "references. threadId/frame pick which parked thread and how deep in its stack to "
+            "evaluate. Returns the evaluated value, or an error explaining why it could not be "
+            "evaluated.",
+            _SCHEMA_DEBUG_EVAL,
+            _h_debug_eval,
         ),
         (
             "cloudlib_debug_track_add",

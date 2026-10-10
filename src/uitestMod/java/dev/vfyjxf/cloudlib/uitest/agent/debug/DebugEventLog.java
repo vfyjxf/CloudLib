@@ -10,8 +10,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The debugger's event history: a bounded, sequence-numbered ring of everything the debugger
- * observed — breakpoint and watchpoint hits with their captured snapshot, and tick-tracker value
- * changes.
+ * observed — breakpoint, watchpoint and exception hits with their captured snapshot, and
+ * tick-tracker value changes.
  *
  * <p><b>Why a ring and why the sequence is kept after a hit ages out.</b> Hits arrive from the
  * session's event-reader thread while a poll reads them from the HTTP handler thread, so the buffer
@@ -39,6 +39,8 @@ public final class DebugEventLog {
     static final String kindBreakpoint = "breakpoint";
 
     static final String kindWatchpoint = "watchpoint";
+
+    static final String kindException = "exception";
 
     static final String kindTrack = "track";
 

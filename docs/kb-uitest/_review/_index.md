@@ -128,3 +128,12 @@ The routing table gained one row — "Agent dataflow observation: the `/net` pay
 gained the three namespace packages (`dev.vfyjxf.cloudlib.uitest.agent.net`, `.expose`, `.snapshot`,
 all mapped to 11) plus one assignment comment; existing entries are unchanged. No rule, gate or
 format statement moved. `kb_check.py` → PASS, 11 topic files, 0 failures, 0 warnings.
+
+## Addendum 2026-10-10 — the twelfth topic
+
+The routing table gained one row — "Agent JVM evaluation and advanced breakpoints: conditional and
+logging breakpoints, exception breakpoints, and the two-tier `/debug/eval` evaluator" — pointing at
+the new `12-agent-jvm-eval.md`. `_manifest.yaml` gained the `agent.eval` package mapping (→ 12) and
+extended `agent.debug` to `09,12`; existing entries are unchanged. 09 gained a See-also pointer by
+byte swap (its own addendum has the accounting); 10 gained four question-table rows. `kb_check.py`
+result is recorded below once the `cloudlib.agentDebugAdvanced` scenario lands (12 cites it).

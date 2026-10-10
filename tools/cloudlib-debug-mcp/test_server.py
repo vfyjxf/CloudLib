@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server  # noqa: E402  (import after the path is set)
 
 SERVER_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.py")
-EXPECTED_TOOL_COUNT = 47
+EXPECTED_TOOL_COUNT = 51
 
 
 def _rpc_lines():
@@ -196,7 +196,7 @@ class ToolsListSubprocessTest(unittest.TestCase):
         self.assertEqual(entity["inputSchema"]["required"], ["id"])
 
         debug_names = [name for name in names if name.startswith("cloudlib_debug_")]
-        self.assertEqual(len(debug_names), 18)
+        self.assertEqual(len(debug_names), 22)
         self.assertIn("cloudlib_debug_scope_open", names)
         self.assertIn("cloudlib_debug_scope_close", names)
         self.assertIn("cloudlib_debug_scopes", names)
@@ -208,8 +208,36 @@ class ToolsListSubprocessTest(unittest.TestCase):
         self.assertEqual(breakpoint_add["inputSchema"]["required"], ["className"])
         self.assertEqual(
             sorted(breakpoint_add["inputSchema"]["properties"]),
-            ["className", "hold", "line", "method", "scope", "token"],
+            ["className", "condition", "hold", "line", "log", "logHit", "method", "scope", "token"],
         )
+        # condition/log/logHit are the optional extras; only className is required.
+        for extra in ("condition", "log", "logHit"):
+            self.assertIn(extra, breakpoint_add["inputSchema"]["properties"])
+
+        exception = next(tool for tool in tools if tool["name"] == "cloudlib_debug_exception")
+        self.assertEqual(exception["inputSchema"]["required"], ["className"])
+        self.assertEqual(
+            sorted(exception["inputSchema"]["properties"]),
+            ["caught", "className", "hold", "scope", "token", "uncaught"],
+        )
+        self.assertEqual(exception["inputSchema"]["properties"]["caught"]["default"], False)
+        self.assertEqual(exception["inputSchema"]["properties"]["uncaught"]["default"], True)
+
+        exception_remove = next(tool for tool in tools if tool["name"] == "cloudlib_debug_exception_remove")
+        self.assertEqual(exception_remove["inputSchema"]["required"], ["id"])
+
+        exceptions = next(tool for tool in tools if tool["name"] == "cloudlib_debug_exceptions")
+        self.assertEqual(sorted(exceptions["inputSchema"]["properties"]), ["scope", "token"])
+        self.assertNotIn("required", exceptions["inputSchema"])
+
+        eval_tool = next(tool for tool in tools if tool["name"] == "cloudlib_debug_eval")
+        self.assertEqual(eval_tool["inputSchema"]["required"], ["expression"])
+        self.assertEqual(
+            sorted(eval_tool["inputSchema"]["properties"]),
+            ["allowInvoke", "compile", "expression", "frame", "scope", "threadId", "token"],
+        )
+        self.assertEqual(eval_tool["inputSchema"]["properties"]["allowInvoke"]["default"], False)
+        self.assertEqual(eval_tool["inputSchema"]["properties"]["compile"]["default"], False)
 
         watchpoint_add = next(tool for tool in tools if tool["name"] == "cloudlib_debug_watchpoint_add")
         self.assertEqual(watchpoint_add["inputSchema"]["required"], ["className", "field"])
@@ -824,6 +852,223 @@ class DebugScopeTest(RequestCaptureMixin, unittest.TestCase):
                     calls[0][3],
                     {"scope": 7, "token": "11111111-2222-3333-4444-555555555555", key: value},
                 )
+
+
+class DebugExceptionToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 16, "data": {}}
+    SCOPE = {"scope": 5, "token": "eeee-1111-2222"}
+
+    def test_exception_defaults_materialize(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception({"className": "com.foo.Bar"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/exception"))
+        # caught=False, uncaught=True and hold=False are the documented adapter defaults.
+        self.assertEqual(
+            calls[0][3],
+            {"className": "com.foo.Bar", "caught": False, "uncaught": True, "hold": False},
+        )
+
+    def test_exception_sends_class_name_and_flags(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception({"className": "com.foo.*", "caught": True, "uncaught": False, "hold": True})
+
+        self.assertEqual(
+            calls[0][3],
+            {"className": "com.foo.*", "caught": True, "uncaught": False, "hold": True},
+        )
+
+    def test_exception_omits_absent_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception({"className": "Bar"})
+
+        self.assertNotIn("scope", calls[0][3])
+        self.assertNotIn("token", calls[0][3])
+
+    def test_exception_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception(dict(self.SCOPE, className="Bar"))
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "scope": 5,
+                "token": "eeee-1111-2222",
+                "className": "Bar",
+                "caught": False,
+                "uncaught": True,
+                "hold": False,
+            },
+        )
+
+    def test_exception_remove_sends_the_id(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception_remove({"id": 6})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/exception/remove"))
+        self.assertEqual(calls[0][3], {"id": 6})
+
+    def test_exception_remove_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_exception_remove(dict(self.SCOPE, id=6))
+
+        self.assertEqual(calls[0][3], {"scope": 5, "token": "eeee-1111-2222", "id": 6})
+
+    def test_exceptions_is_a_bare_get(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_debug_exceptions({})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("GET", "/debug/exceptions"))
+        self.assertIs(calls[0][2]["scope"], None)
+        self.assertIs(calls[0][2]["token"], None)
+        self.assertFalse(result["isError"])
+
+    def test_exceptions_scoped_url_carries_scope_and_token(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            server._h_debug_exceptions(dict(self.SCOPE))
+
+        self.assertEqual(
+            opener.urls,
+            ["http://127.0.0.1:8790/debug/exceptions?scope=5&token=eeee-1111-2222"],
+        )
+
+
+class DebugEvalToolsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 17, "data": {"value": "42"}}
+    SCOPE = {"scope": 3, "token": "cccc-dddd"}
+
+    def test_eval_omits_unset_optionals_and_materializes_defaults(self):
+        calls = self.capture(self.ENVELOPE)
+
+        result = server._h_debug_eval({"expression": "this.count + 1"})
+
+        self.assertEqual((calls[0][0], calls[0][1]), ("POST", "/debug/eval"))
+        # threadId/frame are omitted so the server picks the parked thread and frame 0, while the
+        # two booleans are written out explicitly at their defaults.
+        self.assertEqual(calls[0][3], {"expression": "this.count + 1", "allowInvoke": False, "compile": False})
+        self.assertNotIn("threadId", calls[0][3])
+        self.assertNotIn("frame", calls[0][3])
+        self.assertFalse(result["isError"])
+
+    def test_eval_sends_thread_frame_and_flags(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_eval({"expression": "list.size()", "threadId": 12, "frame": 2, "allowInvoke": True, "compile": True})
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "expression": "list.size()",
+                "threadId": 12,
+                "frame": 2,
+                "allowInvoke": True,
+                "compile": True,
+            },
+        )
+
+    def test_eval_omits_absent_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_eval({"expression": "1 + 1"})
+
+        self.assertNotIn("scope", calls[0][3])
+        self.assertNotIn("token", calls[0][3])
+
+    def test_eval_scoped_body_carries_scope_and_token(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_eval(dict(self.SCOPE, expression="this", threadId=12))
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "scope": 3,
+                "token": "cccc-dddd",
+                "expression": "this",
+                "threadId": 12,
+                "allowInvoke": False,
+                "compile": False,
+            },
+        )
+
+    def test_eval_posts_a_json_body(self):
+        opener = _RecordingOpener(json.dumps(self.ENVELOPE).encode("utf-8"))
+        with mock.patch.object(server, "_OPENER", opener), mock.patch.dict(
+            os.environ, {"CLOUDLIB_DEBUG_URL": "http://127.0.0.1:8790"}
+        ):
+            result = server._h_debug_eval({"expression": "this"})
+
+        self.assertFalse(result["isError"])
+        self.assertEqual(opener.urls, ["http://127.0.0.1:8790/debug/eval"])
+        self.assertEqual(
+            json.loads(opener.bodies[0].decode("utf-8")),
+            {"expression": "this", "allowInvoke": False, "compile": False},
+        )
+
+
+class DebugBreakpointOptionsTest(RequestCaptureMixin, unittest.TestCase):
+    ENVELOPE = {"schema": 1, "ok": True, "tick": 18, "data": {}}
+    SCOPE = {"scope": 8, "token": "aaaa-9999"}
+
+    def test_breakpoint_omits_condition_log_and_log_hit_when_unset(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add({"className": "a.B", "line": 7})
+
+        self.assertEqual(calls[0][3], {"className": "a.B", "line": 7, "hold": False})
+        for extra in ("condition", "log", "logHit"):
+            self.assertNotIn(extra, calls[0][3])
+
+    def test_breakpoint_passes_condition(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add({"className": "a.B", "line": 7, "condition": "this.count > 3"})
+
+        self.assertEqual(
+            calls[0][3],
+            {"className": "a.B", "line": 7, "hold": False, "condition": "this.count > 3"},
+        )
+
+    def test_breakpoint_passes_log_and_log_hit(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add({"className": "a.B", "method": "tick", "log": "count={this.count}", "logHit": True})
+
+        self.assertEqual(
+            calls[0][3],
+            {"className": "a.B", "method": "tick", "hold": False, "log": "count={this.count}", "logHit": True},
+        )
+
+    def test_breakpoint_scoped_body_merges_options(self):
+        calls = self.capture(self.ENVELOPE)
+
+        server._h_debug_breakpoint_add(
+            dict(self.SCOPE, className="a.B", line=7, condition="true", log="x={this}", logHit=False)
+        )
+
+        self.assertEqual(
+            calls[0][3],
+            {
+                "scope": 8,
+                "token": "aaaa-9999",
+                "className": "a.B",
+                "line": 7,
+                "hold": False,
+                "condition": "true",
+                "log": "x={this}",
+                "logHit": False,
+            },
+        )
 
 
 class NetToolsTest(RequestCaptureMixin, unittest.TestCase):

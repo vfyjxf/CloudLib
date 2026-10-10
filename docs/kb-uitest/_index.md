@@ -19,6 +19,7 @@ Find the row whose trigger matches what you are about to do; the second column n
 | Agent JVM debugger: the `/debug/*` routes (attach/breakpoints/watchpoints/events/frames/resume), per-tick value trackers, and the JDWP launch wiring | [09-agent-jvm-debugger.md](09-agent-jvm-debugger.md) |
 | Agent debug playbook: which observation layer answers a debugging question cheapest, the escalation order, and how a main agent briefs a debugging subagent | [10-agent-debug-playbook.md](10-agent-debug-playbook.md) |
 | Agent dataflow observation: the `/net` payload taps, the `/expose` session introspection and change ring, `/ui/snapshot` + `/ui/diff`, and the `AgentRoutesProvider` route SPI | [11-agent-dataflow.md](11-agent-dataflow.md) |
+| Agent JVM evaluation and advanced breakpoints: conditional/logging/exception breakpoints and the two-tier `/debug/eval` expression engine whose compiled tier runs lambdas as real bytecode | [12-agent-jvm-eval.md](12-agent-jvm-eval.md) |
 
 ## Rules the set lives by
 

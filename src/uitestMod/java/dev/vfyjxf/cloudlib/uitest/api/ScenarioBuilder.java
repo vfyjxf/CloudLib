@@ -147,12 +147,36 @@ public final class ScenarioBuilder {
         return this;
     }
 
-    /** Registers client cleanup that runs after the scenario's steps, aborted or not. */
+    /**
+     * Registers client cleanup that runs after the scenario's steps, aborted or not.
+     *
+     * <p>The body is deferred: it runs once, at teardown time, as a single step on the client
+     * thread. Write plain statements here — close the screen, stop a helper — never builder
+     * calls: a builder call inside a deferred body registers a step that never runs, and the
+     * wrapper turns that mistake into an error instead of a silent no-op.
+     */
     public ScenarioBuilder teardown(Runnable body) {
-        return inList(teardownSteps, "teardown", body);
+        addTo(teardownSteps, StepKind.teardown, "teardown", context -> {
+            int registered = steps.size() + teardownSteps.size() + serverTeardownSteps.size();
+            body.run();
+            if (steps.size() + teardownSteps.size() + serverTeardownSteps.size() != registered) {
+                throw new IllegalStateException(
+                    "a teardown body runs at teardown time, so it must be plain statements; "
+                            + "a builder call in it registers a step that never runs"
+                );
+            }
+        });
+        return this;
     }
 
-    /** Registers server cleanup that runs after the scenario's steps, aborted or not. */
+    /**
+     * Registers server cleanup that runs after the scenario's steps, aborted or not.
+     *
+     * <p>Unlike {@link #teardown}, the body is a DSL body evaluated at define time: the world
+     * steps it declares ({@code clearArea}, {@code setBlock}, …) become the server teardown
+     * steps, because server state can only change through their submit-and-repeat handshake —
+     * plain statements would run on the client thread and touch nothing.
+     */
     public ScenarioBuilder teardownServer(Runnable body) {
         return inList(serverTeardownSteps, "teardownServer", body);
     }
@@ -748,12 +772,11 @@ public final class ScenarioBuilder {
     private void embody() {
         if (embodied) return;
         embodied = true;
-        teardown(
-            () -> add(
-                StepKind.embodyRelease,
-                "release the embodied player input",
-                context -> context.playerInput().releaseAll()
-            )
+        addTo(
+            teardownSteps,
+            StepKind.embodyRelease,
+            "release the embodied player input",
+            context -> context.playerInput().releaseAll()
         );
     }
 
@@ -1205,6 +1228,14 @@ public final class ScenarioBuilder {
 
     private Step add(StepKind kind, String name, StepBody body) {
         return add(kind, name, body, pendingSettleMs, pendingTimeoutMs);
+    }
+
+    /** Adds one step to an explicit list, bypassing the target stack — teardown's deferred step. */
+    private Step addTo(List<Step> target, StepKind kind, String name, StepBody body) {
+        int index = target == steps ? target.size() : indexBase(target) + target.size();
+        Step step = new Step(index, kind, name, currentGroup(), pendingSettleMs, pendingTimeoutMs, body);
+        target.add(step);
+        return step;
     }
 
     private Step add(StepKind kind, String name, StepBody body, int settleMs, int timeoutMs) {

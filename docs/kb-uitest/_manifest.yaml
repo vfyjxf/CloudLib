@@ -16,7 +16,8 @@
 dev.vfyjxf.cloudlib.mixin.uitest: 03-ui-input.md, 04-embodiment.md
 dev.vfyjxf.cloudlib.uitest: 07-integration.md, 08-agent-debug-tools.md
 dev.vfyjxf.cloudlib.uitest.agent: 08-agent-debug-tools.md, 09-agent-jvm-debugger.md
-dev.vfyjxf.cloudlib.uitest.agent.debug: 09-agent-jvm-debugger.md
+dev.vfyjxf.cloudlib.uitest.agent.debug: 09-agent-jvm-debugger.md, 12-agent-jvm-eval.md
+dev.vfyjxf.cloudlib.uitest.agent.eval: 12-agent-jvm-eval.md
 dev.vfyjxf.cloudlib.uitest.agent.expose: 11-agent-dataflow.md
 dev.vfyjxf.cloudlib.uitest.agent.net: 11-agent-dataflow.md
 dev.vfyjxf.cloudlib.uitest.agent.snapshot: 11-agent-dataflow.md

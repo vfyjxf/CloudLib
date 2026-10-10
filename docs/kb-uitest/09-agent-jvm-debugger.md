@@ -51,12 +51,12 @@ Pinned end-to-end by `scenario:cloudlib.agentDebug` and `scenario:cloudlib.agent
 - Suspension is SUSPEND_EVENT_THREAD on hits, SUSPEND_NONE on class-prepare — never VM-wide; a non-hold hit is released once its snapshot is stored (`DebugProbes.java:353,403`).
 - Snapshots never invoke debuggee code (no `toString`): values render as primitives, `{class, id}` plus ≤16 fields, arrays ≤16 elements, strings ≤4096 chars (`ValueRenderer.java:49,52,55`).
 - A watchpoint hit carries `field`, `fieldClass` and `currentValue` (`DebugSession.java:351`).
-- The ring holds 500 events; an evicted seq leaves a gap a poller notices, the last detach clears events without rewinding the sequence, and an off-tick hit is stamped with the last published tick (`DebugEventLog.java:46,133`).
-- A tracker compares `Objects.equals` against the held previous sample, so a value mutated in place fires nothing — track the value, not a mutable holder; roots re-resolve every tick, so a tracker survives a world change; later change events carry `deltaMs` (`TickTracker.java:168,189`).
-- Locals exist only where the class carries a variable table (platform classes often have none); frames past 8 are cut (`DebugSession.java:430,78`).
-- With no world loaded, closing a screen substitutes the title screen rather than null, so a `screen`-rooted tracker sees a close as a different object, never an absence (`TickTracker.java:225`).
+- The ring holds 500 events; an evicted seq leaves a gap a poller notices; the last detach clears events without rewinding it; an off-tick hit is stamped with the last published tick (`DebugEventLog.java:46,133`).
+- A tracker compares `Objects.equals` against the previous sample, so in-place mutation fires nothing — track the value, not a mutable holder; roots re-resolve every tick (a tracker survives a world change); change events carry `deltaMs` (`TickTracker.java:168,189`).
+- Locals need the class's variable table (platform classes often have none); frames past 8 are cut (`DebugSession.java:430,78`).
+- With no world, closing a screen substitutes the title screen rather than null, so a `screen`-rooted tracker sees a close as a different object, never an absence (`TickTracker.java:225`).
 
 ## See also
 
-- [08-agent-debug-tools.md](08-agent-debug-tools.md) the envelope, error codes, discovery file and picker.
-- The MCP `cloudlib_debug_*` group over these routes: `tools/cloudlib-debug-mcp/README.md`.
+- [08-agent-debug-tools.md](08-agent-debug-tools.md) envelope, error codes, discovery file, picker · [12-agent-jvm-eval.md](12-agent-jvm-eval.md) condition/log/exception breakpoints, `/debug/eval`.
+- MCP `cloudlib_debug_*` over these routes: `tools/cloudlib-debug-mcp/README.md`.
