@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.api.ui.base;
 
+import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -176,6 +177,22 @@ class WidgetTreeTest {
             // overlap: (50,50) to (110,110)
             Widget hit = WidgetTree.hitTest(parent, 60, 60);
             assertEquals(second, hit, "Later child should have priority in overlap");
+        }
+
+        @Test
+        void hitTest_respectsZIndexOverInsertionOrder() {
+            TestContainer parent = new TestContainer("parent", 0, 0, 200, 200);
+            TestWidget popover = new TestWidget("popover", 10, 10, 120, 120);
+            popover.useStyle(UIStyles.zIndex(60));
+            TestWidget dock = new TestWidget("dock", 0, 0, 100, 200);
+            dock.useStyle(UIStyles.zIndex(30));
+            parent.addChild(popover).addChild(dock);
+
+            assertEquals(popover, WidgetTree.hitTest(parent, 50, 50), "Higher zIndex child must win hitTest");
+            assertEquals(dock, WidgetTree.hitTest(parent, 5, 50), "Lower zIndex child still wins outside overlap");
+            List<Widget> allHits = new ArrayList<>();
+            WidgetTree.hitTestAll(parent, 50, 50, allHits);
+            assertEquals(popover, allHits.get(0), "Higher zIndex child must appear first in hitTestAll");
         }
 
         @Test

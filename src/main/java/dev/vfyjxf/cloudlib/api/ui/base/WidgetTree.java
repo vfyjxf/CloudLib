@@ -233,7 +233,7 @@ public final class WidgetTree {
             this.widget = widget;
             this.parentX = parentX;
             this.parentY = parentY;
-            this.children = widget instanceof CompositeWidget<?> g ? g.children() : null;
+            this.children = widget instanceof CompositeWidget<?> g ? g.renderOrderChildren() : null;
             this.childIndex = children != null ? children.size() - 1 : -1;
         }
     }
@@ -315,7 +315,7 @@ public final class WidgetTree {
             this.widget = widget;
             this.parentX = parentX;
             this.parentY = parentY;
-            this.children = widget instanceof CompositeWidget<?> g ? g.children() : null;
+            this.children = widget instanceof CompositeWidget<?> g ? g.renderOrderChildren() : null;
             this.childIndex = children != null ? children.size() - 1 : -1;
         }
     }
@@ -418,7 +418,7 @@ public final class WidgetTree {
             this.widget = widget;
             this.parentX = parentX;
             this.parentY = parentY;
-            this.children = widget instanceof CompositeWidget<?> g ? g.children() : null;
+            this.children = widget instanceof CompositeWidget<?> g ? g.renderOrderChildren() : null;
             this.childIndex = children != null ? children.size() - 1 : -1;
         }
     }

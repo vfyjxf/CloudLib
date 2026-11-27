@@ -1,0 +1,11 @@
+TestAssertsComponentString
+TestPositiveSizeAssertion
+TestConditionalAssertion
+TestInstanceofAssertion
+TestSelfProvingAssertion
+TestVacuousStreamAssertion
+TestAssertsToString
+TestAssertsExceptionMessage
+TestRawReflection
+TestNoEffectiveAssertion
+TestAllowWeakTestMisuse

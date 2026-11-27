@@ -114,6 +114,31 @@ class SceneExclusionAvoidanceTest {
     }
 
     @Test
+    void rootStaysFullScreenWhenExclusionsDisabled() {
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeFull());
+        Scene scene = newScene(root);
+        scene.setRespectExclusions(false);
+
+        Rect hotbar = new Rect(0, screenH - 22, screenW, 22);
+        Rect chat = new Rect(0, 30, 320, 180);
+        ExclusionProvider provider = context -> List.of(hotbar, chat);
+        InworldExclusions.register(provider);
+        try {
+            scene.setLayoutArea(screenW, screenH);
+            scene.stabilize();
+
+            assertEquals(Insets.zero, scene.exclusionInsets());
+            assertEquals(screenW, root.width());
+            assertEquals(screenH, root.height());
+            assertEquals(0, root.absolutePos().x());
+            assertEquals(0, root.absolutePos().y());
+        } finally {
+            InworldExclusions.unregister(provider);
+        }
+    }
+
+    @Test
     void sceneSpaceLayerWidgetIsExemptFromRootStrutTranslation() {
         WidgetGroup<Widget> root = new WidgetGroup<>();
         root.useStyle(UIStyles.sizeFull());

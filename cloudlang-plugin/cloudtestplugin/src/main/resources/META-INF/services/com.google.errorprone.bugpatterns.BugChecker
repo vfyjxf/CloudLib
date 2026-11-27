@@ -1,0 +1,11 @@
+dev.vfyjxf.cloudlib.cloudtest.TestAssertsComponentString
+dev.vfyjxf.cloudlib.cloudtest.TestPositiveSizeAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestConditionalAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestInstanceofAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestSelfProvingAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestVacuousStreamAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestAssertsToString
+dev.vfyjxf.cloudlib.cloudtest.TestAssertsExceptionMessage
+dev.vfyjxf.cloudlib.cloudtest.TestRawReflection
+dev.vfyjxf.cloudlib.cloudtest.TestNoEffectiveAssertion
+dev.vfyjxf.cloudlib.cloudtest.TestAllowWeakTestMisuse

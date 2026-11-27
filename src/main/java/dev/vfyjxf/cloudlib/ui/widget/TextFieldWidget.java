@@ -10,6 +10,7 @@ import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.Textures;
 import dev.vfyjxf.taffy.geometry.FloatSize;
+import net.minecraft.client.gui.Font;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
@@ -75,6 +76,9 @@ public class TextFieldWidget extends Widget {
         onMount((scene, context, handle) -> {
             scene.layoutTree().setMeasureFunc(nodeId(), (style, availableSpace) -> {
                 var font = context.font();
+                if (font == null) {
+                    return new FloatSize(Math.max(text.length(), placeholder.length()) * 6 + 8, 15);
+                }
                 int textWidth = Math.max(font.width(text), font.width(placeholder));
                 return new FloatSize(textWidth + 8, font.lineHeight + 6);
             });
@@ -271,21 +275,37 @@ public class TextFieldWidget extends Widget {
 
         var font = context().font();
         int padding = 4;
+        int innerWidth = Math.max(0, width() - padding * 2);
         int textY = (height() - font.lineHeight) / 2;
-
-        // Text or placeholder
-        if (text.isEmpty() && !placeholder.isEmpty() && !focused()) {
-            canvas.text(placeholder, padding, textY, placeholderColor, false);
-        } else {
-            canvas.text(text, padding, textY, textColor, false);
+        if (innerWidth <= 0 || height() <= 2) {
+            return;
         }
 
-        // Cursor
-        if (focused() && editable && (cursorBlinkTime / 10) % 2 == 0) {
-            String beforeCursor = text.substring(0, cursorPos);
-            int cursorX = padding + font.width(beforeCursor);
-            canvas.fill(cursorX, textY - 1, 1, font.lineHeight + 2, caretColor());
+        canvas.withClip(padding, 1, innerWidth, height() - 2, () -> {
+            if (text.isEmpty() && !placeholder.isEmpty() && !focused()) {
+                String shown = font.width(placeholder) <= innerWidth
+                        ? placeholder
+                        : fitPlaceholder(font, placeholder, innerWidth);
+                canvas.text(shown, padding, textY, placeholderColor, false);
+                return;
+            }
+            int safeCursor = Math.max(0, Math.min(cursorPos, text.length()));
+            int caretOffset = font.width(text.substring(0, safeCursor));
+            int scrollX = Math.max(0, caretOffset - Math.max(0, innerWidth - 2));
+            canvas.text(text, padding - scrollX, textY, textColor, false);
+            if (focused() && editable && (cursorBlinkTime / 10) % 2 == 0) {
+                int cursorX = padding + caretOffset - scrollX;
+                canvas.fill(cursorX, textY - 1, 1, font.lineHeight + 2, caretColor());
+            }
+        });
+    }
+
+    private static String fitPlaceholder(Font font, String value, int maxWidth) {
+        int ellipsisW = font.width("...");
+        if (maxWidth <= ellipsisW) {
+            return font.plainSubstrByWidth(value, maxWidth);
         }
+        return font.plainSubstrByWidth(value, maxWidth - ellipsisW).stripTrailing() + "...";
     }
 
     /**

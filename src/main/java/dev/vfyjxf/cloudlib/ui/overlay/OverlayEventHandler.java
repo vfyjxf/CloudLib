@@ -84,6 +84,7 @@ public final class OverlayEventHandler {
         root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
 
         Scene scene = new Scene(root);
+        scene.setRespectExclusions(false);
         scene.init();
         scene.mount(SceneContext.create(SceneHost.of(screen)));
         scene.setLayoutArea(screen.width, screen.height);
@@ -145,8 +146,10 @@ public final class OverlayEventHandler {
             return;
         }
         var root = globalScene.root();
-        root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
-        globalScene.setLayoutArea(event.getScreen().width, event.getScreen().height);
+        if (event.getScreen().width != lastWidth || event.getScreen().height != lastHeight) {
+            globalScene.setLayoutArea(event.getScreen().width, event.getScreen().height);
+            rememberSize(event.getScreen());
+        }
         globalScene.stabilize();
         globalScene.layout();
         root.applyLayout();

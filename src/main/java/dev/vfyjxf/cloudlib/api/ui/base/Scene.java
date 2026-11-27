@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -90,7 +91,7 @@ public final class Scene {
     private MutableList<Runnable> postLayoutTasks = MutableLists.empty();
     private MutableList<Runnable> postRenderTasks = MutableLists.empty();
     private final MutableList<RecurringTask> perRenderTasks = MutableLists.empty();
-    private final Deque<Runnable> nextTickTasks = new ArrayDeque<>();
+    private final Deque<Runnable> nextTickTasks = new ConcurrentLinkedDeque<>();
     private final MutableList<TimedTask> timedTasks = MutableLists.empty();
 
     /**
@@ -537,6 +538,7 @@ public final class Scene {
     private float height = Float.NaN;
     private Insets debugInsets = Insets.zero;
     private Insets exclusionInsets = Insets.zero;
+    private boolean respectExclusions = true;
 
     public TaffyTree layoutTree() {
         return tree;
@@ -579,13 +581,33 @@ public final class Scene {
         return debugInsets;
     }
 
+    /** Controls whether {@link InworldExclusions} shrink and offset the scene root (default {@code true}). */
+    public void setRespectExclusions(boolean respectExclusions) {
+        if (this.respectExclusions == respectExclusions) {
+            return;
+        }
+        this.respectExclusions = respectExclusions;
+        Insets next = collectExclusionInsets();
+        if (!next.equals(exclusionInsets)) {
+            exclusionInsets = next;
+            updateRootLayoutHandler();
+            if (root.lifecycle.mounted()) {
+                tree.markDirty(root.nodeId());
+            }
+        }
+    }
+
+    public boolean respectExclusions() {
+        return respectExclusions;
+    }
+
     /** The edge insets the exclusion areas currently claim (strut deduction). */
     public Insets exclusionInsets() {
         return exclusionInsets;
     }
 
     private Insets collectExclusionInsets() {
-        if (Float.isNaN(width) || Float.isNaN(height) || width <= 0 || height <= 0) {
+        if (!respectExclusions || Float.isNaN(width) || Float.isNaN(height) || width <= 0 || height <= 0) {
             return Insets.zero;
         }
         int screenW = Math.round(width);
@@ -689,14 +711,24 @@ public final class Scene {
     public void init() {
         if (!root.lifecycle.initialized()) {
             WidgetTree.walkBreadthFirst(root, true, -1, (widget, depth) -> {
-                widget.init();
+                if (!widget.lifecycle.initialized()) {
+                    widget.init();
+                }
                 return TraversalControl.proceed;
             });
         } else {
             for (Widget createdWidget : createdWidgets) {
-                createdWidget.init();
+                if (!createdWidget.lifecycle.initialized()) {
+                    createdWidget.init();
+                }
             }
             createdWidgets.clear();
+            WidgetTree.walkBreadthFirst(root, true, -1, (widget, depth) -> {
+                if (!widget.lifecycle.initialized()) {
+                    widget.init();
+                }
+                return TraversalControl.proceed;
+            });
         }
     }
 
@@ -775,6 +807,14 @@ public final class Scene {
         if (createdWidgets.remove(widget)) {
             return;
         }
+        // Widget was queued for remount before flush — cancel remount and return it to destruction queue
+        if (remountWidgets.remove(widget)) {
+            WidgetTree.walkBottomUp(widget, true, -1, (w, depth) -> {
+                destroyingWidgets.add(w);
+                return TraversalControl.proceed;
+            });
+            return;
+        }
         if (!widget.lifecycle.mounted()) {
             throw new IllegalArgumentException("Cannot unmount widget: " + widget + " because it is not mounted!");
         }
@@ -840,7 +880,12 @@ public final class Scene {
         if (!remountWidgets.isEmpty()) {
             for (Widget widget : remountWidgets) {
                 WidgetTree.walkBreadthFirst(widget, true, -1, (w, depth) -> {
-                    w.mount(this, context(), handleOf(w));
+                    if (!w.lifecycle.initialized()) {
+                        w.init();
+                    }
+                    if (!w.lifecycle.mounted()) {
+                        w.mount(this, context(), handleOf(w));
+                    }
                     return TraversalControl.proceed;
                 });
             }
@@ -1216,13 +1261,13 @@ public final class Scene {
      * fires {@link WidgetEvent#onClickOutside} on all members of that group.
      */
     private void dispatchClickOutside(Widget target) {
-        if (clickGroups.isEmpty()) return;
+        if (clickGroups.isEmpty() || !target.lifecycle.mounted()) return;
         for (var entry : clickGroups.entrySet()) {
             MutableList<Widget> members = entry.getValue();
             boolean inside = false;
             for (int i = 0; i < members.size(); i++) {
                 Widget member = members.get(i);
-                if (member == target || target.path().isAncestor(member)) {
+                if (member == target || (member.lifecycle.mounted() && target.path().isAncestor(member))) {
                     inside = true;
                     break;
                 }

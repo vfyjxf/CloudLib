@@ -13,6 +13,7 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 import static dev.vfyjxf.cloudlib.ui.overlay.OverlayTestMinecrafts.TestScreen;
 import static dev.vfyjxf.cloudlib.ui.overlay.OverlayTestMinecrafts.newManager;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,6 +38,7 @@ class OverlayEventHandlerLifecycleTest {
 
         Scene scene = handler.activeOverlayScene();
         assertNotNull(scene, "overlay scene should be initialized");
+        assertFalse(scene.respectExclusions(), "screen overlays must not be shifted by in-world HUD exclusions");
         var root = scene.root();
         root.useStyle(UIStyle.of(sizeOf(screen.width, screen.height)));
         scene.setLayoutArea(screen.width, screen.height);

@@ -155,6 +155,7 @@ public class CompositeWidget<T extends Widget> extends Widget {
             scene.unmountWidget(widget);
             scene.invalidatePathCache();
         }
+        widget.parent = null;
         return true;
     }
 

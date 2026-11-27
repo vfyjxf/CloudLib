@@ -11,3 +11,6 @@ rootProject.name = 'cloudlang-plugin'
 // 'dev.vfyjxf:cloudpmd:0.1.0', which composite substitution maps onto this subproject in the
 // projects that include this build
 include 'cloudpmd'
+// the Error Prone checks that judge the consuming projects' test source sets; the module only
+// depends on error_prone_check_api, so the consuming build supplies error_prone_core itself
+include 'cloudtestplugin'

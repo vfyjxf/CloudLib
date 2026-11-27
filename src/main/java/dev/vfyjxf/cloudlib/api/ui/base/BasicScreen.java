@@ -33,6 +33,7 @@ public abstract class BasicScreen extends Screen {
             mainGroup.setFocusNode(new FocusScopeNode());
         }
         scene = new Scene(mainGroup);
+        scene.setRespectExclusions(false);
 
         // endregion
         // region screen overlay

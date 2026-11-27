@@ -39,6 +39,7 @@ public abstract class BasicMenuScreen<T extends BasicMenu<?>> extends AbstractCo
             mainGroup.setFocusNode(new FocusScopeNode());
         }
         scene = new Scene(mainGroup);
+        scene.setRespectExclusions(false);
         // endregion
     }
 
