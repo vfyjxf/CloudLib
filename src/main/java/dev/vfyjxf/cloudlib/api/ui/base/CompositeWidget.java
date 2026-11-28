@@ -209,8 +209,8 @@ public class CompositeWidget<T extends Widget> extends Widget {
         for (T child : children) {
             if (child.sceneLayer() == SceneLayer.content) {
                 cached.add(child);
-            } else if (scene != null) {
-                // Ensure non-content layer widgets are added to the correct layer
+            } else if (scene != null && child.scene != null) {
+                // Unmounted children register their layer in Widget.mount; a foreign scene still fails in addToLayer.
                 scene.addToLayer(child.sceneLayer(), child);
             }
         }
