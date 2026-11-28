@@ -10,6 +10,9 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
@@ -18,10 +21,9 @@ import org.gradle.api.Project;
  * Applies the shared CloudLib style rules through Spotless:
  * <ul>
  *   <li>{@code eclipse} — the Eclipse JDT formatter driven by the bundled
- *       {@code cloud-jdt-formatter.xml} profile: 120 columns, four-space
- *       indentation, and parameter/argument lists that break one element per
- *       line with the parentheses on their own lines once a list no longer
- *       fits on a single line</li>
+ *       {@code cloud-jdt-formatter.xml} profile: long lines are left alone, the
+ *       author's manual line breaks survive, and wrapped argument lists use
+ *       compact split</li>
  *   <li>import order: everything else first (alphabetical), then
  *       {@code java.*}/{@code javax.*} last; unused imports removed</li>
  *   <li>trailing whitespace trimmed, files end with a newline</li>
@@ -33,6 +35,15 @@ import org.gradle.api.Project;
  *       (collision-forced qualifications and {@code // fqn-ok} suppressions
  *       pass; literals and comments are never scanned)</li>
  * </ul>
+ *
+ * <p>A project can override individual profile keys through the
+ * {@code cloudStyle} extension:
+ *
+ * <pre>
+ * cloudStyle {
+ *     formatterSetting 'org.eclipse.jdt.core.formatter.alignment_for_enum_constants', '48'
+ * }
+ * </pre>
  */
 public class CloudStylePlugin implements Plugin<Project> {
 
@@ -43,12 +54,16 @@ public class CloudStylePlugin implements Plugin<Project> {
 
     private static final String PROFILE_PACKAGE = "dev/vfyjxf/cloudlib/gradle/style/";
 
+    private static final String FORMATTER_SETTING_PREFIX = "org.eclipse.jdt.core.formatter.";
+
     @Override
     public void apply(Project project) {
         project.getPluginManager().apply("com.diffplug.spotless");
         SpotlessExtension spotless = project.getExtensions().getByType(SpotlessExtension.class);
         String projectName = project.getName();
         File profile = unpackFormatterProfile(project);
+        CloudStyleExtension style = project.getExtensions().create("cloudStyle", CloudStyleExtension.class);
+        project.afterEvaluate(ignored -> applyFormatterOverrides(profile, style));
         spotless.java(java -> {
             java.eclipse(JDT_FORMATTER_VERSION).configFile(profile);
             java.importOrder("", "java", "javax", "\\#");
@@ -59,6 +74,30 @@ public class CloudStylePlugin implements Plugin<Project> {
                     (FormatterFunc) raw -> ConstantNamingLint.check(raw, projectName));
             java.custom("noFullyQualifiedNames", (FormatterFunc) FqnLint::check);
         });
+    }
+
+    /**
+     * Rewrites the unpacked profile with the project's overrides; called after
+     * evaluation so the {@code cloudStyle} block has been configured.
+     */
+    static void applyFormatterOverrides(File profile, CloudStyleExtension style) {
+        Map<String, String> overrides = style.formatterSettings();
+        if (overrides.isEmpty()) {
+            return;
+        }
+        try {
+            String text = Files.readString(profile.toPath());
+            for (Map.Entry<String, String> override : overrides.entrySet()) {
+                String key = override.getKey().startsWith(FORMATTER_SETTING_PREFIX)
+                        ? override.getKey()
+                        : FORMATTER_SETTING_PREFIX + override.getKey();
+                String pattern = "(<setting id=\"" + Pattern.quote(key) + "\" value=\")[^\"]*(\")";
+                text = text.replaceAll(pattern, "$1" + Matcher.quoteReplacement(override.getValue()) + "$2");
+            }
+            Files.writeString(profile.toPath(), text);
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to apply formatter overrides to " + profile, e);
+        }
     }
 
     /**

@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,22 +23,8 @@ import org.w3c.dom.NodeList;
 
 /**
  * Guards the contract between {@link CloudStylePlugin} and the JDT profile it
- * packages: the keys that wrap a parameter list one element per line, with the
- * parentheses on their own lines once the list no longer fits, and the
- * line-width/indentation keys the rest of the profile is tuned around.
- * <p>
- * Spotless hands this XML to the Eclipse formatter as-is, so a profile that
- * keeps these settings renders
- *
- * <pre>
- * void call(
- *     TypeA a,
- *     TypeB b
- * ) {
- * </pre>
- *
- * The rendered result itself is asserted by the consumer projects'
- * {@code spotlessCheck}, which runs the real formatter.
+ * packages: the line width, the wrapping policy for arguments and enums, and the
+ * project-level override hook the {@code cloudStyle} extension exposes.
  */
 class CloudStyleProfileTest {
 
@@ -43,11 +32,18 @@ class CloudStyleProfileTest {
 
     private static final String PREFIX = "org.eclipse.jdt.core.formatter.";
 
-    /** {@code M_ONE_PER_LINE_SPLIT | M_INDENT_BY_ONE}: one element per line, one indent unit deep. */
-    private static final String ONE_PER_LINE_INDENT_BY_ONE = "52";
+    /** {@code M_COMPACT_SPLIT | M_INDENT_BY_ONE}: fill wrapped lists, one indent unit deep. */
+    private static final String COMPACT_SPLIT_INDENT_BY_ONE = "20";
 
     @Test
-    void breaksParameterListsOneElementPerLine() {
+    void keepsLongLinesAndAuthorLineBreaks() {
+        Map<String, String> profile = profile();
+        assertEquals("1000", profile.get(PREFIX + "lineSplit"));
+        assertEquals("false", profile.get(PREFIX + "join_wrapped_lines"));
+    }
+
+    @Test
+    void usesCompactSplitForWrappedParameterLists() {
         Map<String, String> profile = profile();
         for (String key : List.of(
                 "parameters_in_method_declaration",
@@ -60,7 +56,7 @@ class CloudStyleProfileTest {
                 "arguments_in_annotation",
                 "record_components")) {
             assertEquals(
-                    ONE_PER_LINE_INDENT_BY_ONE,
+                    COMPACT_SPLIT_INDENT_BY_ONE,
                     profile.get(PREFIX + "alignment_for_" + key),
                     "alignment_for_" + key);
         }
@@ -88,15 +84,29 @@ class CloudStyleProfileTest {
     }
 
     @Test
-    void matchesTheCloudLibLineAndIndentationSettings() {
+    void matchesTheCloudLibIndentationSettings() {
         Map<String, String> profile = profile();
-        assertEquals("120", profile.get(PREFIX + "lineSplit"));
         assertEquals("space", profile.get(PREFIX + "tabulation.char"));
         assertEquals("4", profile.get(PREFIX + "tabulation.size"));
         assertEquals("4", profile.get(PREFIX + "indentation.size"));
         assertEquals("2", profile.get(PREFIX + "continuation_indentation"));
         assertEquals("end_of_line", profile.get(PREFIX + "brace_position_for_method_declaration"));
         assertEquals("false", profile.get(PREFIX + "insert_new_line_before_else_in_if_statement"));
+    }
+
+    @Test
+    void projectOverridesReplaceProfileSettings() throws Exception {
+        Path temp = Files.createTempFile("cloud-style-", ".xml");
+        try (InputStream in = CloudStylePlugin.class.getResourceAsStream(PROFILE)) {
+            assertNotNull(in, "the profile must be packaged on the plugin's classpath");
+            Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+        }
+        CloudStyleExtension style = new CloudStyleExtension();
+        style.formatterSetting("alignment_for_enum_constants", "48");
+        CloudStylePlugin.applyFormatterOverrides(temp.toFile(), style);
+        try (InputStream in = Files.newInputStream(temp)) {
+            assertEquals("48", profile(in).get(PREFIX + "alignment_for_enum_constants"));
+        }
     }
 
     /**
@@ -112,8 +122,13 @@ class CloudStyleProfileTest {
     }
 
     private static Map<String, String> profile() {
-        try (InputStream in = CloudStylePlugin.class.getResourceAsStream(PROFILE)) {
-            assertNotNull(in, "the profile must be packaged on the plugin's classpath");
+        InputStream in = CloudStylePlugin.class.getResourceAsStream(PROFILE);
+        assertNotNull(in, "the profile must be packaged on the plugin's classpath");
+        return profile(in);
+    }
+
+    private static Map<String, String> profile(InputStream in) {
+        try {
             Element root = DocumentBuilderFactory.newInstance()
                     .newDocumentBuilder()
                     .parse(in)
