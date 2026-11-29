@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.api.ui.texture;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.vfyjxf.cloudlib.util.ScreenUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -128,7 +129,7 @@ public interface VisualTexture {
             int visibleH = height - clipTop - clipBottom;
             if (visibleW <= 0 || visibleH <= 0) return;
 
-            graphics.enableScissor(x + clipLeft, y + clipTop, x + width - clipRight, y + height - clipBottom);
+            ScreenUtil.enablePoseScissor(graphics, x + clipLeft, y + clipTop, x + width - clipRight, y + height - clipBottom);
             texture.render(graphics, x, y, width, height);
             graphics.disableScissor();
         };

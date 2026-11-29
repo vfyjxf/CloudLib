@@ -2,6 +2,8 @@ package dev.vfyjxf.cloudlib.ui.debug;
 
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.taffy.geometry.FloatRect;
 import dev.vfyjxf.taffy.tree.Layout;
@@ -104,7 +106,8 @@ final class HighlightRenderer {
         int labelY = y - labelH - 1;
         if (labelY < 0) labelY = y + h + 1;
 
-        int screenW = Minecraft.getInstance().getWindow().getGuiScaledWidth();
+        UiViewportScale active = UiScaleScope.current();
+        int screenW = active != null ? active.logicalWidth() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
         if (labelX + labelW > screenW) labelX = screenW - labelW;
         if (labelX < 0) labelX = 0;
 

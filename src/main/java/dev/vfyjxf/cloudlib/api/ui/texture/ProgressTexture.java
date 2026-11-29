@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.api.ui.texture;
 
+import dev.vfyjxf.cloudlib.util.ScreenUtil;
 import net.minecraft.client.gui.GuiGraphics;
 import org.jspecify.annotations.Nullable;
 
@@ -201,7 +202,7 @@ public class ProgressTexture implements SizedTexture {
         }
 
         if (clipLeft + clipRight < width && clipTop + clipBottom < height) {
-            graphics.enableScissor(x + clipLeft, y + clipTop, x + width - clipRight, y + height - clipBottom);
+            ScreenUtil.enablePoseScissor(graphics, x + clipLeft, y + clipTop, x + width - clipRight, y + height - clipBottom);
             foreground.render(graphics, x, y, width, height);
             graphics.disableScissor();
         }

@@ -23,16 +23,30 @@ public interface SceneHost {
     Font font();
 
     /**
-     * Get the width of the scene host.
+     * Get the width of the scene host in logical UI coordinates.
      *
      * @return the width of the scene host
      */
     int width();
 
     /**
-     * Get the height of the scene host.
+     * Get the height of the scene host in logical UI coordinates.
      *
      * @return the height of the scene host
      */
     int height();
+
+    /**
+     * Returns the density policy governing this host. Defaults to {@link UiDensityPolicy#followVanilla()}.
+     */
+    default UiDensityPolicy densityPolicy() {
+        return UiDensityPolicy.followVanilla();
+    }
+
+    /**
+     * Returns the resolved viewport scale between Minecraft's GUI scale space and this host's logical space.
+     */
+    default UiViewportScale viewportScale() {
+        return UiViewportScale.identity(width(), height(), 1.0);
+    }
 }

@@ -104,15 +104,15 @@ public record InputContext(InputConstants.Key key, double mouseX, double mouseY,
     }
 
     public boolean isLeftClick() {
-        return isMouse() && key.getValue() == 0;
+        return isMouse() && key.getValue() == InputConstants.MOUSE_BUTTON_LEFT;
     }
 
     public boolean isRightClick() {
-        return isMouse() && key.getValue() == 1;
+        return isMouse() && key.getValue() == InputConstants.MOUSE_BUTTON_RIGHT;
     }
 
     public boolean isMiddleClick() {
-        return isMouse() && key.getValue() == 2;
+        return isMouse() && key.getValue() == InputConstants.MOUSE_BUTTON_MIDDLE;
     }
 
     public boolean isKeyboard() {

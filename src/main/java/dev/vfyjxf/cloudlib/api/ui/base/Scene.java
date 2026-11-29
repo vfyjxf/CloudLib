@@ -83,6 +83,46 @@ public final class Scene {
     public WidgetGroup<? extends Widget> root() {
         return root;
     }
+
+    private @Nullable UiDensityPolicy densityPolicy;
+
+    /**
+     * Sets the per-scene {@link UiDensityPolicy} governing density-independent rendering.
+     * Passing {@code null} resets to the host's default policy.
+     */
+    public Scene setDensityPolicy(@Nullable UiDensityPolicy policy) {
+        this.densityPolicy = policy;
+        return this;
+    }
+
+    /**
+     * Returns this scene's active {@link UiDensityPolicy}, falling back to the mounted host's policy
+     * or {@link UiDensityPolicy#followVanilla()} when unmounted.
+     */
+    public UiDensityPolicy densityPolicy() {
+        if (densityPolicy != null) {
+            return densityPolicy;
+        }
+        if (context != null) {
+            return context.host().densityPolicy();
+        }
+        return UiDensityPolicy.followVanilla();
+    }
+
+    /**
+     * Returns the current {@link UiViewportScale} for this scene (from the active {@link UiScaleScope},
+     * the mounted {@link SceneHost}, or an identity fallback).
+     */
+    public UiViewportScale viewportScale() {
+        UiViewportScale scoped = UiScaleScope.current();
+        if (scoped != null) {
+            return scoped;
+        }
+        if (context != null) {
+            return context.host().viewportScale();
+        }
+        return UiViewportScale.identity(Math.max(1, root.width()), Math.max(1, root.height()), 1.0);
+    }
     // endregion
 
     // region scheduler task

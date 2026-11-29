@@ -1,10 +1,12 @@
 package dev.vfyjxf.cloudlib.api.ui.overlay;
 
+import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * @param <T> the overlay widget type created by the provider
@@ -13,8 +15,18 @@ public record OverlayEntry<T extends Widget>(
     Namespace id,
     OverlayScope scope,
     OverlayProvider<T> provider,
-    @Nullable OverlayExclusion<T> exclusion
+    @Nullable OverlayExclusion<T> exclusion,
+    Supplier<UiDensityPolicy> densityPolicySupplier
 ) {
+
+    private static final Supplier<UiDensityPolicy> defaultDensitySupplier = UiDensityPolicy::followVanilla;
+
+    public OverlayEntry {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(provider, "provider");
+        densityPolicySupplier = densityPolicySupplier == null ? defaultDensitySupplier : densityPolicySupplier;
+    }
 
     public OverlayEntry(
         Namespace id,
@@ -22,10 +34,47 @@ public record OverlayEntry<T extends Widget>(
         OverlayProvider<T> provider,
         @Nullable OverlayExclusion<T> exclusion
     ) {
-        this.id = Objects.requireNonNull(id, "id");
-        this.scope = Objects.requireNonNull(scope, "scope");
-        this.provider = Objects.requireNonNull(provider, "provider");
-        this.exclusion = exclusion;
+        this(id, scope, provider, exclusion, defaultDensitySupplier);
+    }
+
+    public OverlayEntry(
+        Namespace id,
+        OverlayScope scope,
+        OverlayProvider<T> provider,
+        @Nullable OverlayExclusion<T> exclusion,
+        UiDensityPolicy densityPolicy
+    ) {
+        this(
+            id,
+            scope,
+            provider,
+            exclusion,
+            densityPolicy == null ? defaultDensitySupplier : () -> densityPolicy
+        );
+    }
+
+    /**
+     * Resolves this overlay's current {@link UiDensityPolicy}.
+     */
+    public UiDensityPolicy densityPolicy() {
+        UiDensityPolicy resolved = densityPolicySupplier.get();
+        return resolved == null ? UiDensityPolicy.followVanilla() : resolved;
+    }
+
+    /**
+     * Returns a copy of this entry using a fixed {@link UiDensityPolicy}.
+     */
+    public OverlayEntry<T> withDensityPolicy(UiDensityPolicy policy) {
+        Objects.requireNonNull(policy, "policy");
+        return new OverlayEntry<>(id, scope, provider, exclusion, () -> policy);
+    }
+
+    /**
+     * Returns a copy of this entry whose {@link UiDensityPolicy} is resolved dynamically
+     * (for example, from a live client config setting).
+     */
+    public OverlayEntry<T> withDensityPolicy(Supplier<UiDensityPolicy> policySupplier) {
+        return new OverlayEntry<>(id, scope, provider, exclusion, Objects.requireNonNull(policySupplier, "policySupplier"));
     }
 
     public static <T extends Widget> OverlayEntry<T> screen(String id, OverlayProvider<T> provider) {

@@ -5,6 +5,8 @@ import dev.vfyjxf.cloudlib.api.math.Insets;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.debug.DebugOverlay;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
@@ -252,7 +254,9 @@ public final class DebugOverlayImpl implements DebugOverlay {
         var window = Minecraft.getInstance().getWindow();
         int screenWidth = window.getScreenWidth();
         if (screenWidth <= 0) return 1f;
-        return window.getGuiScaledWidth() / (float) screenWidth;
+        UiViewportScale active = UiScaleScope.current();
+        float sceneWidth = active != null ? active.logicalWidth() : window.getGuiScaledWidth();
+        return sceneWidth / (float) screenWidth;
     }
 
     public void tick() {

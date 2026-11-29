@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.*;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Pos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
 import dev.vfyjxf.cloudlib.api.ui.base.Viewport;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.inworld.anim.GuideLineSdf;
@@ -15,6 +16,7 @@ import dev.vfyjxf.cloudlib.api.ui.inworld.render.RenderStats;
 import dev.vfyjxf.cloudlib.api.ui.texture.BatchableTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.SizedTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
+import dev.vfyjxf.cloudlib.util.ScreenUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -949,9 +951,11 @@ public final class SceneCanvas {
      * being rasterized, never a product of the two.
      */
     private float getSmoothing() {
-        return offscreenTarget
-                ? offscreenSmoothing(targetSupersample)
-                : smoothing((float) Minecraft.getInstance().getWindow().getGuiScale());
+        if (offscreenTarget) {
+            return offscreenSmoothing(targetSupersample);
+        }
+        float fallbackScale = (float) Minecraft.getInstance().getWindow().getGuiScale();
+        return smoothing(UiScaleScope.currentEffectiveDensity(fallbackScale));
     }
 
     /** The main-GUI-target smoothing: {@code 1/guiScale} logical px — one framebuffer pixel. */
@@ -1903,16 +1907,7 @@ public final class SceneCanvas {
     private void applyScissor() {
         Rect clip = clipStack.current();
         if (clip != null) {
-            // Clip rects are stored in scene space, but GuiGraphics.enableScissor
-            // only multiplies by the GUI scale — it ignores the pose entirely.
-            // Transform the rect by the current pose ourselves so scissoring
-            // stays correct when the scene renders under an outer transform
-            // (e.g. the DevTools overlay's independent screen-pixel scale).
-            // At the identity pose this is exactly the old behavior.
-            Matrix4f pose = graphics.pose().last().pose();
-            Vector4f min = pose.transform(new Vector4f(clip.x(), clip.y(), 0, 1));
-            Vector4f max = pose.transform(new Vector4f(clip.right(), clip.bottom(), 0, 1));
-            graphics.enableScissor(Math.round(min.x()), Math.round(min.y()), Math.round(max.x()), Math.round(max.y()));
+            ScreenUtil.enablePoseScissor(graphics, clip.x(), clip.y(), clip.right(), clip.bottom());
         }
     }
 
@@ -2058,7 +2053,14 @@ public final class SceneCanvas {
         if (clip == null) {
             return false;
         }
-        forwardedGraphics.enableScissor(clip.x(), clip.y(), clip.right(), clip.bottom());
+        ScreenUtil.enablePoseScissor(
+            forwardedGraphics,
+            graphics.pose().last().pose(),
+            clip.x(),
+            clip.y(),
+            clip.right(),
+            clip.bottom()
+        );
         return true;
     }
 

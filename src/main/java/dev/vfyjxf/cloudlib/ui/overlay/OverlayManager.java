@@ -1,5 +1,8 @@
 package dev.vfyjxf.cloudlib.ui.overlay;
 
+import dev.vfyjxf.cloudlib.api.ui.base.BasicScreen;
+import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
@@ -17,6 +20,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Matches overlay entries against screens and manages overlay widget lifecycles.
@@ -43,6 +47,10 @@ public final class OverlayManager {
         this.contextFactory = Objects.requireNonNull(contextFactory, "contextFactory");
     }
 
+    public Collection<OverlayEntry<?>> entries() {
+        return entries;
+    }
+
     /**
      * Match entries against the given screen/context, create widgets, and add them to the target group.
      *
@@ -53,8 +61,21 @@ public final class OverlayManager {
         OverlayContext context,
         WidgetGroup<Widget> group
     ) {
+        return attachOverlays(screen, context, group, ignored -> true);
+    }
+
+    public List<OverlayRuntime<?>> attachOverlays(
+        @Nullable Screen screen,
+        OverlayContext context,
+        WidgetGroup<Widget> group,
+        Predicate<OverlayEntry<?>> filter
+    ) {
+        Objects.requireNonNull(filter, "filter");
         var attached = new ArrayList<OverlayRuntime<?>>();
         for (OverlayEntry<?> entry : entries) {
+            if (!filter.test(entry)) {
+                continue;
+            }
             try {
                 var runtime = tryAttach(entry, context, group);
                 if (runtime != null) {
@@ -102,9 +123,6 @@ public final class OverlayManager {
 
     /**
      * Replace the previously attached overlays with a fresh evaluation against the given context.
-     * <p>
-     * This is used when the hosting screen is resized or otherwise changes layout-relevant state
-     * without changing screen identity.
      */
     public List<OverlayRuntime<?>> refreshOverlays(
         @Nullable Screen screen,
@@ -112,8 +130,18 @@ public final class OverlayManager {
         WidgetGroup<Widget> group,
         List<OverlayRuntime<?>> currentRuntimes
     ) {
+        return refreshOverlays(screen, context, group, currentRuntimes, ignored -> true);
+    }
+
+    public List<OverlayRuntime<?>> refreshOverlays(
+        @Nullable Screen screen,
+        OverlayContext context,
+        WidgetGroup<Widget> group,
+        List<OverlayRuntime<?>> currentRuntimes,
+        Predicate<OverlayEntry<?>> filter
+    ) {
         detachOverlays(currentRuntimes, group);
-        return attachOverlays(screen, context, group);
+        return attachOverlays(screen, context, group, filter);
     }
 
     public List<OverlayRuntime<?>> refreshOverlays(
@@ -128,6 +156,20 @@ public final class OverlayManager {
         return contextFactory.apply(screen);
     }
 
+    public OverlayContext createContext(@Nullable Screen screen, UiViewportScale viewportScale) {
+        OverlayContext base = contextFactory.apply(screen);
+        if (viewportScale.isIdentity()) {
+            return base;
+        }
+        return new OverlayContext(
+            base.screen(),
+            base.minecraft(),
+            viewportScale.logicalWidth(),
+            viewportScale.logicalHeight(),
+            viewportScale.effectiveDensity()
+        );
+    }
+
     /**
      * Builds a context from the running client.
      *
@@ -137,6 +179,16 @@ public final class OverlayManager {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null) {
             throw new IllegalStateException("Cannot build overlay context: Minecraft client is not initialized");
+        }
+        if (screen instanceof BasicScreen basicScreen) {
+            var scale = basicScreen.viewportScale();
+            return new OverlayContext(
+                screen,
+                minecraft,
+                scale.logicalWidth(),
+                scale.logicalHeight(),
+                scale.effectiveDensity()
+            );
         }
         var window = minecraft.getWindow();
         return new OverlayContext(
@@ -152,10 +204,26 @@ public final class OverlayManager {
         if (activeOverlays.isEmpty()) {
             return List.of();
         }
-        OverlayContext context = contextFactory.apply(screen);
+        OverlayContext baseContext = contextFactory.apply(screen);
         List<Rect2i> areas = new ArrayList<>();
         for (OverlayRuntime<?> runtime : activeOverlays) {
-            areas.addAll(runtime.exclusionAreas(context));
+            if (screen instanceof BasicScreen basicScreen) {
+                UiViewportScale scale = basicScreen.viewportScale();
+                for (Rect2i area : runtime.exclusionAreas(baseContext)) {
+                    areas.add(scale.toMcGuiRect(area));
+                }
+            } else {
+                UiDensityPolicy policy = runtime.entry().densityPolicy();
+                if (!policy.followsVanilla()) {
+                    UiViewportScale scale = UiViewportScale.resolveWindow(policy, baseContext.width(), baseContext.height());
+                    OverlayContext scaledCtx = createContext(screen, scale);
+                    for (Rect2i area : runtime.exclusionAreas(scaledCtx)) {
+                        areas.add(scale.toMcGuiRect(area));
+                    }
+                } else {
+                    areas.addAll(runtime.exclusionAreas(baseContext));
+                }
+            }
         }
         return List.copyOf(areas);
     }
