@@ -13,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayEntry;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.StencilCaptureBridge;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -296,10 +297,15 @@ public final class OverlayEventHandler {
         globalScene.layout();
         root.applyLayout();
         globalScene.mouseMoved(event.getMouseX(), event.getMouseY());
-        globalScene.render(event.getGuiGraphics(), event.getMouseX(), event.getMouseY(), event.getPartialTick());
-
-        if (scaledScene != null && scaledPolicy != null) {
-            renderScaledScene(event.getScreen(), event.getGuiGraphics(), event.getMouseX(), event.getMouseY(), event.getPartialTick());
+        GuiGraphics graphics = event.getGuiGraphics();
+        StencilCaptureBridge.pause(graphics);
+        try {
+            globalScene.render(graphics, event.getMouseX(), event.getMouseY(), event.getPartialTick());
+            if (scaledScene != null && scaledPolicy != null) {
+                renderScaledScene(event.getScreen(), graphics, event.getMouseX(), event.getMouseY(), event.getPartialTick());
+            }
+        } finally {
+            StencilCaptureBridge.resume(graphics);
         }
     }
 

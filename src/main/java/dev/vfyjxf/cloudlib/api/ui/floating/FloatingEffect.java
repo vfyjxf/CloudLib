@@ -144,6 +144,11 @@ public final class FloatingEffect implements Effect {
         widget.useStyle(UIStyles.positionAbsolute());
         widget.setCoordinateSpace(CoordinateSpace.scene);
         widget.setSceneLayer(SceneLayer.floating);
+        for (FloatingMiddleware mw : middleware) {
+            if (mw instanceof AvoidRectsMiddleware avoid) {
+                avoid.bindToWidget(widget);
+            }
+        }
         widget.onLayout(this::resolveLayout);
     }
 

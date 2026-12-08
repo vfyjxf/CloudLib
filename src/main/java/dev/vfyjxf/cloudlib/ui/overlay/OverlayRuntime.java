@@ -1,10 +1,12 @@
 package dev.vfyjxf.cloudlib.ui.overlay;
 
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionLease;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayEntry;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayExclusion;
 import net.minecraft.client.renderer.Rect2i;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,10 +21,16 @@ public final class OverlayRuntime<T extends Widget> {
 
     private final OverlayEntry<T> entry;
     private final T widget;
+    private final @Nullable ScreenExclusionLease exclusionLease;
 
     public OverlayRuntime(OverlayEntry<T> entry, T widget) {
+        this(entry, widget, null);
+    }
+
+    public OverlayRuntime(OverlayEntry<T> entry, T widget, @Nullable ScreenExclusionLease exclusionLease) {
         this.entry = entry;
         this.widget = widget;
+        this.exclusionLease = exclusionLease;
     }
 
     public OverlayEntry<T> entry() {
@@ -31,6 +39,16 @@ public final class OverlayRuntime<T extends Widget> {
 
     public Widget widget() {
         return widget;
+    }
+
+    public @Nullable ScreenExclusionLease exclusionLease() {
+        return exclusionLease;
+    }
+
+    public void closeExclusionLease() {
+        if (exclusionLease != null) {
+            exclusionLease.close();
+        }
     }
 
     /**

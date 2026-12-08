@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.api.ui.floating;
 
 import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -294,6 +295,27 @@ public final class FloatingMiddlewares {
      */
     public static AvoidRectsMiddleware avoidExclusions(int padding, int maxPush) {
         return AvoidRectsMiddleware.exclusions(padding, maxPush);
+    }
+
+    /**
+     * Creates an opt-in avoid-rects middleware backed by stencil-sensed screen exclusions.
+     *
+     * @see AvoidRectsMiddleware#screenStencil()
+     */
+    public static AvoidRectsMiddleware avoidScreenStencil() {
+        return AvoidRectsMiddleware.screenStencil();
+    }
+
+    public static AvoidRectsMiddleware avoidScreenStencil(ScreenExclusionQuery query) {
+        return AvoidRectsMiddleware.screenStencil(query);
+    }
+
+    public static AvoidRectsMiddleware avoidScreenStencil(ScreenExclusionQuery query, int padding) {
+        return AvoidRectsMiddleware.screenStencil(query, padding);
+    }
+
+    public static AvoidRectsMiddleware avoidScreenStencil(ScreenExclusionQuery query, int padding, int maxPush) {
+        return AvoidRectsMiddleware.screenStencil(query, padding, maxPush);
     }
 
     // endregion

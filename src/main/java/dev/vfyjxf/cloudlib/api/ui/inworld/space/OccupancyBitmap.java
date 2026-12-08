@@ -104,6 +104,27 @@ public final class OccupancyBitmap {
         Arrays.fill(words, 0L);
     }
 
+    /** Whether the cell at grid index {@code (cx, cy)} is occupied. */
+    public boolean isCellOccupied(int cx, int cy) {
+        if (cx < 0 || cy < 0 || cx >= cellsWide || cy >= cellsHigh) {
+            return false;
+        }
+        return cell(cx, cy);
+    }
+
+    /** Sets the occupancy bit for grid index {@code (cx, cy)} when in bounds. */
+    public void setCell(int cx, int cy, boolean value) {
+        if (cx < 0 || cy < 0 || cx >= cellsWide || cy >= cellsHigh) {
+            return;
+        }
+        int index = cy * cellsWide + cx;
+        if (value) {
+            words[index >>> 6] |= 1L << (index & (Long.SIZE - 1));
+        } else {
+            words[index >>> 6] &= ~(1L << (index & (Long.SIZE - 1)));
+        }
+    }
+
     /** Whether the screen point falls inside an occupied cell. */
     public boolean isOccupied(Pos point) {
         int cx = point.x() / cellSize;

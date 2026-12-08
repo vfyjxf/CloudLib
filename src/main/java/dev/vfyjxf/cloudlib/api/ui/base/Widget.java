@@ -24,6 +24,7 @@ import dev.vfyjxf.cloudlib.api.ui.effect.Effect;
 import dev.vfyjxf.cloudlib.api.ui.event.InputEvent;
 import dev.vfyjxf.cloudlib.api.ui.event.InputEvents;
 import dev.vfyjxf.cloudlib.api.ui.event.WidgetEvent;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.StencilParticipation;
 import dev.vfyjxf.cloudlib.api.ui.layout.LayoutHandler;
 import dev.vfyjxf.cloudlib.api.ui.layout.LayoutScope;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleContext;
@@ -37,6 +38,7 @@ import dev.vfyjxf.cloudlib.api.ui.style.key.StyleEntry;
 import dev.vfyjxf.cloudlib.api.ui.style.key.StyleKey;
 import dev.vfyjxf.cloudlib.api.ui.style.key.StyleValue;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
+import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.StencilCaptureBridge;
 import dev.vfyjxf.cloudlib.util.Checks;
 import dev.vfyjxf.taffy.tree.Layout;
 import dev.vfyjxf.taffy.tree.NodeId;
@@ -159,6 +161,7 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
 
     final VisualContext visualContext = style.visualContext();
     boolean visible = true;
+    StencilParticipation stencilParticipation = StencilParticipation.inherit;
     Tooltip tooltip = new Tooltip();
 
     @Nullable
@@ -748,11 +751,34 @@ public class Widget implements Renderable, EventHandler<WidgetEvent>, DataAttach
      * @param partialTicks partial ticks
      */
     public void render(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-        var eventContext = common();
-        listeners(WidgetEvent.onRender).onRender(canvas, mouseX, mouseY, partialTicks, this, eventContext);
-        if (eventContext.cancelled()) return;
-        renderInternal(canvas, mouseX, mouseY, partialTicks);
-        listeners(WidgetEvent.onRenderPost).onRender(canvas, mouseX, mouseY, partialTicks, this, interruptible());
+        boolean stencilScoped = StencilCaptureBridge.enterWidgetParticipation(canvas, stencilParticipation);
+        try {
+            var eventContext = common();
+            listeners(WidgetEvent.onRender).onRender(canvas, mouseX, mouseY, partialTicks, this, eventContext);
+            if (eventContext.cancelled()) return;
+            renderInternal(canvas, mouseX, mouseY, partialTicks);
+            listeners(WidgetEvent.onRenderPost).onRender(canvas, mouseX, mouseY, partialTicks, this, interruptible());
+        } finally {
+            if (stencilScoped) {
+                StencilCaptureBridge.exitWidgetParticipation(canvas, stencilParticipation);
+            }
+        }
+    }
+
+    /**
+     * Returns how this widget participates in opt-in stencil screen region sensing.
+     */
+    public StencilParticipation stencilParticipation() {
+        return stencilParticipation;
+    }
+
+    /**
+     * Controls how this widget participates in opt-in stencil screen region sensing.
+     */
+    @Contract("_ -> this")
+    public Widget setStencilParticipation(StencilParticipation participation) {
+        this.stencilParticipation = Objects.requireNonNull(participation, "participation");
+        return this;
     }
 
     /**

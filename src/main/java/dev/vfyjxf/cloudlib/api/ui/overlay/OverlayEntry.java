@@ -2,6 +2,7 @@ package dev.vfyjxf.cloudlib.api.ui.overlay;
 
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
@@ -16,7 +17,8 @@ public record OverlayEntry<T extends Widget>(
     OverlayScope scope,
     OverlayProvider<T> provider,
     @Nullable OverlayExclusion<T> exclusion,
-    Supplier<UiDensityPolicy> densityPolicySupplier
+    Supplier<UiDensityPolicy> densityPolicySupplier,
+    @Nullable ScreenExclusionQuery screenExclusionQuery
 ) {
 
     private static final Supplier<UiDensityPolicy> defaultDensitySupplier = UiDensityPolicy::followVanilla;
@@ -32,9 +34,19 @@ public record OverlayEntry<T extends Widget>(
         Namespace id,
         OverlayScope scope,
         OverlayProvider<T> provider,
+        @Nullable OverlayExclusion<T> exclusion,
+        Supplier<UiDensityPolicy> densityPolicySupplier
+    ) {
+        this(id, scope, provider, exclusion, densityPolicySupplier, null);
+    }
+
+    public OverlayEntry(
+        Namespace id,
+        OverlayScope scope,
+        OverlayProvider<T> provider,
         @Nullable OverlayExclusion<T> exclusion
     ) {
-        this(id, scope, provider, exclusion, defaultDensitySupplier);
+        this(id, scope, provider, exclusion, defaultDensitySupplier, null);
     }
 
     public OverlayEntry(
@@ -49,7 +61,8 @@ public record OverlayEntry<T extends Widget>(
             scope,
             provider,
             exclusion,
-            densityPolicy == null ? defaultDensitySupplier : () -> densityPolicy
+            densityPolicy == null ? defaultDensitySupplier : () -> densityPolicy,
+            null
         );
     }
 
@@ -66,7 +79,7 @@ public record OverlayEntry<T extends Widget>(
      */
     public OverlayEntry<T> withDensityPolicy(UiDensityPolicy policy) {
         Objects.requireNonNull(policy, "policy");
-        return new OverlayEntry<>(id, scope, provider, exclusion, () -> policy);
+        return new OverlayEntry<>(id, scope, provider, exclusion, () -> policy, screenExclusionQuery);
     }
 
     /**
@@ -74,7 +87,30 @@ public record OverlayEntry<T extends Widget>(
      * (for example, from a live client config setting).
      */
     public OverlayEntry<T> withDensityPolicy(Supplier<UiDensityPolicy> policySupplier) {
-        return new OverlayEntry<>(id, scope, provider, exclusion, Objects.requireNonNull(policySupplier, "policySupplier"));
+        return new OverlayEntry<>(
+            id,
+            scope,
+            provider,
+            exclusion,
+            Objects.requireNonNull(policySupplier, "policySupplier"),
+            screenExclusionQuery
+        );
+    }
+
+    /**
+     * Opts this overlay into stencil-based screen region sensing using {@code query}.
+     * Capture only runs on screens where this overlay is actually attached.
+     */
+    public OverlayEntry<T> withScreenExclusionSensing(ScreenExclusionQuery query) {
+        Objects.requireNonNull(query, "query");
+        return new OverlayEntry<>(id, scope, provider, exclusion, densityPolicySupplier, query);
+    }
+
+    /**
+     * Opts this overlay into stencil-based screen region sensing with default query settings.
+     */
+    public OverlayEntry<T> withScreenExclusionSensing() {
+        return withScreenExclusionSensing(ScreenExclusionQuery.defaults());
     }
 
     public static <T extends Widget> OverlayEntry<T> screen(String id, OverlayProvider<T> provider) {

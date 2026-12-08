@@ -2,11 +2,26 @@ package dev.vfyjxf.cloudlib.api.ui.floating;
 
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.base.Scene;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
+import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.host.ScreenSceneHost;
+import dev.vfyjxf.cloudlib.api.ui.event.WidgetEvent;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionLease;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.StencilParticipation;
 import dev.vfyjxf.cloudlib.api.ui.inworld.space.ExclusionContext;
 import dev.vfyjxf.cloudlib.api.ui.inworld.space.InworldExclusions;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -33,6 +48,9 @@ public final class AvoidRectsMiddleware implements FloatingMiddleware {
     private final Function<FloatingState, @Nullable List<Rect>> obstacles;
     private final int padding;
     private final int maxPush;
+    private final @Nullable ScreenExclusionQuery stencilQuery;
+    private @Nullable ScreenExclusionLease boundLease;
+    private @Nullable Scene boundScene;
 
     /**
      * Creates a middleware avoiding custom, dynamically supplied obstacle rects.
@@ -107,10 +125,106 @@ public final class AvoidRectsMiddleware implements FloatingMiddleware {
         return InworldExclusions.collect(new ExclusionContext(boundary.width(), boundary.height(), 0f));
     }
 
+    /**
+     * Creates a middleware whose obstacles are sensed dynamically from the screen's stencil
+     * occupancy buffer. When attached via {@link FloatingEffect}, the middleware automatically
+     * acquires an opt-in {@link ScreenExclusionLease} for the floating widget's mount lifetime and
+     * marks the widget {@link StencilParticipation#ignore} to prevent self-occlusion.
+     */
+    public static AvoidRectsMiddleware screenStencil() {
+        return screenStencil(ScreenExclusionQuery.defaults(), 2, 64);
+    }
+
+    public static AvoidRectsMiddleware screenStencil(ScreenExclusionQuery query) {
+        return screenStencil(query, 2, 64);
+    }
+
+    public static AvoidRectsMiddleware screenStencil(ScreenExclusionQuery query, int padding) {
+        return screenStencil(query, padding, 64);
+    }
+
+    public static AvoidRectsMiddleware screenStencil(ScreenExclusionQuery query, int padding, int maxPush) {
+        Objects.requireNonNull(query, "query");
+        return new AvoidRectsMiddleware(null, padding, maxPush, query);
+    }
+
     private AvoidRectsMiddleware(Function<FloatingState, @Nullable List<Rect>> obstacles, int padding, int maxPush) {
-        this.obstacles = obstacles;
+        this(obstacles, padding, maxPush, null);
+    }
+
+    private AvoidRectsMiddleware(
+        @Nullable Function<FloatingState, @Nullable List<Rect>> obstacles,
+        int padding,
+        int maxPush,
+        @Nullable ScreenExclusionQuery stencilQuery
+    ) {
+        this.obstacles = obstacles != null ? obstacles : this::stencilObstacles;
         this.padding = padding;
         this.maxPush = maxPush;
+        this.stencilQuery = stencilQuery;
+    }
+
+    void bindToWidget(Widget widget) {
+        ScreenExclusionQuery query = stencilQuery;
+        if (query == null) {
+            return;
+        }
+        widget.setStencilParticipation(StencilParticipation.ignore);
+        widget.onEvent(WidgetEvent.onMount, (scene, context, handle) -> {
+            Screen hostScreen = resolveHostScreen(context);
+            ScreenExclusionQuery scopedQuery = hostScreen != null
+                    ? query.toBuilder().screenFilter(s -> s == hostScreen && query.matches(s)).build()
+                    : query;
+            this.boundScene = scene;
+            ScreenExclusionLease lease = ScreenRegionSensor.instance().acquire(scopedQuery, snapshot -> {
+                if (widget.lifecycle().mounted()) {
+                    scene.layoutTree().markDirty(widget.nodeId());
+                }
+            });
+            this.boundLease = lease;
+            handle.onCleanup(() -> {
+                lease.close();
+                if (this.boundLease == lease) {
+                    this.boundLease = null;
+                }
+                if (this.boundScene == scene) {
+                    this.boundScene = null;
+                }
+            });
+        });
+    }
+
+    private List<Rect> stencilObstacles(FloatingState state) {
+        ScreenOccupancySnapshot snapshot = null;
+        ScreenExclusionLease lease = boundLease;
+        if (lease != null) {
+            snapshot = lease.latest().orElse(null);
+        } else {
+            Minecraft mc = Minecraft.getInstance();
+            Screen screen = mc != null ? mc.screen : null;
+            if (screen != null && (stencilQuery == null || stencilQuery.matches(screen))) {
+                snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
+            }
+        }
+        if (snapshot == null || snapshot.isEmpty()) {
+            return List.of();
+        }
+        UiViewportScale scale = UiScaleScope.current();
+        if (scale == null && boundScene != null) {
+            scale = boundScene.viewportScale();
+        }
+        return scale != null ? snapshot.rectsInScale(scale) : snapshot.rects();
+    }
+
+    private static @Nullable Screen resolveHostScreen(SceneContext context) {
+        if (context.host() instanceof ScreenSceneHost screenHost) {
+            return screenHost.screen();
+        }
+        try {
+            return context.currentScreen();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     @Override

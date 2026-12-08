@@ -6,6 +6,7 @@ import dev.vfyjxf.cloudlib.api.plugin.PluginLoader;
 import dev.vfyjxf.cloudlib.api.ui.inworld.space.InworldExclusions;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.RichTextTooltipComponent;
 import dev.vfyjxf.cloudlib.data.lang.CloudLibLangProvider;
+import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.ScreenRegionSensorImpl;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleConfig;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleLoader;
 import dev.vfyjxf.cloudlib.internal.ui.style.StyleWatcher;
@@ -60,6 +61,7 @@ public final class CloudLibClient extends CloudLib {
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ExposeClientRuntime.reset());
         NeoForge.EVENT_BUS.addListener(hudSampler::onBossEventProgress);
         NeoForge.EVENT_BUS.addListener(hudSampler::onChatOverlay);
+        NeoForge.EVENT_BUS.register(ScreenRegionSensorImpl.instance());
     }
 
     @Override
@@ -94,7 +96,10 @@ public final class CloudLibClient extends CloudLib {
         event.registerReloadListener(StyleLoader.instance);
         // Rich text services capture the font and the active language; drop them on
         // reload so locale / resource-pack changes take effect without a restart.
-        event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> RichTextManager.invalidate());
+        event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> {
+            RichTextManager.invalidate();
+            ScreenRegionSensorImpl.instance().onResourceReload();
+        });
     }
 
     private void gatherData(GatherDataEvent event) {

@@ -5,6 +5,7 @@ import dev.vfyjxf.cloudlib.api.ui.debug.InspectionInfoCollector;
 import dev.vfyjxf.cloudlib.api.ui.debug.InspectionProperty;
 import dev.vfyjxf.cloudlib.api.ui.event.WidgetEvent;
 import dev.vfyjxf.cloudlib.api.util.MutableLists;
+import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.StencilCaptureBridge;
 import org.eclipse.collections.api.list.MutableList;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.Unmodifiable;
@@ -254,12 +255,19 @@ public class CompositeWidget<T extends Widget> extends Widget {
      */
     @Override
     public void render(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-        var eventContext = common();
-        listeners(WidgetEvent.onRender).onRender(canvas, mouseX, mouseY, partialTicks, this, eventContext);
-        if (eventContext.cancelled()) return;
-        renderInternal(canvas, mouseX, mouseY, partialTicks);
-        renderChildren(canvas, mouseX, mouseY, partialTicks);
-        listeners(WidgetEvent.onRenderPost).onRender(canvas, mouseX, mouseY, partialTicks, this, interruptible());
+        boolean stencilScoped = StencilCaptureBridge.enterWidgetParticipation(canvas, stencilParticipation);
+        try {
+            var eventContext = common();
+            listeners(WidgetEvent.onRender).onRender(canvas, mouseX, mouseY, partialTicks, this, eventContext);
+            if (eventContext.cancelled()) return;
+            renderInternal(canvas, mouseX, mouseY, partialTicks);
+            renderChildren(canvas, mouseX, mouseY, partialTicks);
+            listeners(WidgetEvent.onRenderPost).onRender(canvas, mouseX, mouseY, partialTicks, this, interruptible());
+        } finally {
+            if (stencilScoped) {
+                StencilCaptureBridge.exitWidgetParticipation(canvas, stencilParticipation);
+            }
+        }
     }
 
     /**

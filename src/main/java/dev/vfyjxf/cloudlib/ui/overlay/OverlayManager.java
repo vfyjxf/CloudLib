@@ -5,6 +5,9 @@ import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionLease;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayEntry;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayScope;
@@ -108,7 +111,16 @@ public final class OverlayManager {
             return null;
         }
         group.addWidget(widget);
-        return new OverlayRuntime<>(entry, widget);
+        ScreenExclusionLease lease = null;
+        ScreenExclusionQuery exclusionQuery = entry.screenExclusionQuery();
+        if (exclusionQuery != null) {
+            Screen hostScreen = context.screen();
+            ScreenExclusionQuery scopedQuery = hostScreen != null
+                    ? exclusionQuery.toBuilder().screenFilter(s -> s == hostScreen && exclusionQuery.matches(s)).build()
+                    : exclusionQuery;
+            lease = ScreenRegionSensor.instance().acquire(scopedQuery);
+        }
+        return new OverlayRuntime<>(entry, widget, lease);
     }
 
     /**
@@ -116,6 +128,7 @@ public final class OverlayManager {
      */
     public void detachOverlays(List<OverlayRuntime<?>> runtimes, WidgetGroup<Widget> group) {
         for (OverlayRuntime<?> runtime : runtimes) {
+            runtime.closeExclusionLease();
             group.remove(runtime.widget());
         }
         activeOverlays.removeAll(runtimes);
