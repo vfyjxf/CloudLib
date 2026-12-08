@@ -1,6 +1,7 @@
 package dev.vfyjxf.cloudlib.api.ui.exclusion;
 
 import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.ScreenRegionSensorImpl;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
@@ -49,6 +50,13 @@ public interface ScreenRegionSensor {
      * Triggers an immediate capture burst on the active screen when at least one lease is active.
      */
     void invalidate();
+
+    /**
+     * Executes {@code action} with stencil capture temporarily paused so custom overlays rendered
+     * outside CloudLib's {@code Scene} pipeline (such as {@code ScreenEvent.Render.Post} docks)
+     * do not stamp their own pixels into sensed exclusion regions.
+     */
+    void runUnrecorded(@Nullable GuiGraphics graphics, Runnable action);
 
     /**
      * Diagnostic counters and state for debugging and DevTools inspection.

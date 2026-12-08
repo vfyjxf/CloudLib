@@ -135,6 +135,20 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
     }
 
     @Override
+    public void runUnrecorded(@Nullable GuiGraphics graphics, Runnable action) {
+        if (!frameCapturing) {
+            action.run();
+            return;
+        }
+        pause(graphics);
+        try {
+            action.run();
+        } finally {
+            resume(graphics);
+        }
+    }
+
+    @Override
     public Diagnostics diagnostics() {
         return new Diagnostics(
             registry.activeCount(),
