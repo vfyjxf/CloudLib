@@ -4,6 +4,7 @@ import dev.vfyjxf.cloudlib.api.plugin.AnnotationPluginLookup;
 import dev.vfyjxf.cloudlib.api.plugin.CloudLibClientPlugin;
 import dev.vfyjxf.cloudlib.api.plugin.PluginLoader;
 import dev.vfyjxf.cloudlib.api.ui.inworld.space.InworldExclusions;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.ClientTooltipHolder;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.RichTextTooltipComponent;
 import dev.vfyjxf.cloudlib.data.lang.CloudLibLangProvider;
 import dev.vfyjxf.cloudlib.internal.ui.exclusion.gl.ScreenRegionSensorImpl;
@@ -90,6 +91,7 @@ public final class CloudLibClient extends CloudLib {
 
     private void registerClientTooltipComponentFactories(RegisterClientTooltipComponentFactoriesEvent event) {
         event.register(RichTextTooltipComponent.class, ClientRichTextTooltipComponent::new);
+        event.register(ClientTooltipHolder.class, ClientTooltipHolder::client);
     }
 
     private void registerClientReloadListeners(RegisterClientReloadListenersEvent event) {

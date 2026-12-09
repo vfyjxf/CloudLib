@@ -122,6 +122,11 @@ public final class Tooltip {
     }
 
     @Contract("_ -> this")
+    public Tooltip add(net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent component) {
+        return add(new ClientTooltipHolder(component), body);
+    }
+
+    @Contract("_ -> this")
     public Tooltip add(Supplier<Component> provider) {
         return add(new TooltipEntry.DynamicEntry(provider), body);
     }
@@ -153,6 +158,14 @@ public final class Tooltip {
     @Contract("_, _ -> this")
     public Tooltip add(TooltipComponent component, Namespace marker) {
         return add(new TooltipEntry.ComponentEntry(component), marker);
+    }
+
+    @Contract("_, _ -> this")
+    public Tooltip add(
+        net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent component,
+        Namespace marker
+    ) {
+        return add(new ClientTooltipHolder(component), marker);
     }
 
     @Contract("_, _ -> this")
@@ -292,6 +305,23 @@ public final class Tooltip {
 
     public boolean notEmpty() {
         return !isEmpty();
+    }
+
+    /**
+     * Returns {@code true} if any entry in this tooltip wraps an {@link InteractiveTooltipComponent}
+     * that currently exposes scrollable or clickable interaction.
+     */
+    public boolean hasInteractiveContent() {
+        apply();
+        for (int i = 0; i < entries.size(); i++) {
+            TooltipEntry entry = entries.get(i).entry();
+            if (entry instanceof TooltipEntry.ComponentEntry(var component)
+                    && component instanceof ClientTooltipHolder holder
+                    && holder.isInteractive()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // endregion

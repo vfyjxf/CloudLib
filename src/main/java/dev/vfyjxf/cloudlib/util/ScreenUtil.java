@@ -2,6 +2,7 @@ package dev.vfyjxf.cloudlib.util;
 
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Pos;
+import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -19,10 +20,13 @@ import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector2ic;
 import org.joml.Vector4f;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
 public final class ScreenUtil {
+
+    private static final int pinnedAccentBorder = 0xCC63BCFC;
 
     public static double getMouseX() {
         Minecraft minecraft = Minecraft.getInstance();
@@ -84,6 +88,200 @@ public final class ScreenUtil {
         int right = Math.round(Math.max(min.x(), max.x()));
         int bottom = Math.round(Math.max(min.y(), max.y()));
         target.enableScissor(left, top, right, bottom);
+    }
+
+    /**
+     * Resolved layout geometry for a rendered or Shift-pinned {@link Tooltip}.
+     */
+    public record TooltipLayout(
+        Font font,
+        ItemStack stackValue,
+        List<ClientTooltipComponent> components,
+        int x,
+        int y,
+        int width,
+        int height,
+        int[] componentYOffsets,
+        int[] componentHeights
+    ) {
+        public Rect outerBounds() {
+            return new Rect(x - 4, y - 4, width + 8, height + 8);
+        }
+    }
+
+    /**
+     * Computes the laid-out position and component metrics of {@code tooltip} within the given
+     * logical viewport, without rendering it yet. Used by Shift-pinned interactive tooltips so
+     * hit-testing and rendering share exact coordinates.
+     */
+    public static @Nullable TooltipLayout layoutTooltip(
+        Tooltip tooltip,
+        int anchorX,
+        int anchorY,
+        int viewportWidth,
+        int viewportHeight
+    ) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || tooltip.isEmpty()) {
+            return null;
+        }
+        Font fallbackFont = minecraft.font;
+        var tooltipStack = tooltip.stack();
+        ItemStack stackValue = ItemStack.EMPTY;
+        if (tooltipStack != null) {
+            stackValue = tooltipStack.asStack();
+            fallbackFont = tooltipStack.resolveFont(fallbackFont);
+        }
+        int vw = viewportWidth > 0 ? viewportWidth : minecraft.getWindow().getGuiScaledWidth();
+        int vh = viewportHeight > 0 ? viewportHeight : minecraft.getWindow().getGuiScaledHeight();
+
+        List<ClientTooltipComponent> components = ClientHooks.gatherTooltipComponentsFromElements(
+            stackValue,
+            tooltip.toVanilla(),
+            anchorX,
+            vw,
+            vh,
+            fallbackFont
+        );
+        if (components.isEmpty()) {
+            return null;
+        }
+        int width = 0;
+        int height = components.size() == 1 ? -2 : 0;
+        int[] yOffsets = new int[components.size()];
+        int[] heights = new int[components.size()];
+        int cursorY = 0;
+        for (int i = 0; i < components.size(); i++) {
+            ClientTooltipComponent component = components.get(i);
+            int cw = component.getWidth(fallbackFont);
+            int ch = component.getHeight();
+            if (cw > width) {
+                width = cw;
+            }
+            yOffsets[i] = cursorY;
+            heights[i] = ch;
+            cursorY += ch + (i == 0 ? 2 : 0);
+            height += ch;
+        }
+        Vector2ic pos = DefaultTooltipPositioner.INSTANCE
+                .positionTooltip(vw, vh, anchorX, anchorY, width, height);
+        return new TooltipLayout(
+            fallbackFont,
+            stackValue,
+            List.copyOf(components),
+            pos.x(),
+            pos.y(),
+            width,
+            height,
+            yOffsets,
+            heights
+        );
+    }
+
+    /**
+     * Renders a pre-computed {@link TooltipLayout} at its frozen coordinates. When {@code pinned}
+     * is {@code true}, draws a subtle accent top edge indicating the tooltip is interactive.
+     */
+    public static void renderTooltipLayout(GuiGraphics graphics, TooltipLayout layout, boolean pinned) {
+        Font font = layout.font();
+        List<ClientTooltipComponent> components = layout.components();
+        if (components.isEmpty()) {
+            return;
+        }
+        int x = layout.x();
+        int y = layout.y();
+        int tooltipWidth = layout.width();
+        int tooltipHeight = layout.height();
+        graphics.pose().pushPose();
+        try {
+            RenderTooltipEvent.Color colorEvent = ClientHooks.onRenderTooltipColor(
+                layout.stackValue(),
+                graphics,
+                x,
+                y,
+                font,
+                components
+            );
+            int borderStart = pinned ? pinnedAccentBorder : colorEvent.getBorderStart();
+            int borderEnd = colorEvent.getBorderEnd();
+            graphics.drawManaged(
+                () -> TooltipRenderUtil.renderTooltipBackground(
+                    graphics,
+                    x,
+                    y,
+                    tooltipWidth,
+                    tooltipHeight,
+                    400,
+                    colorEvent.getBackgroundStart(),
+                    colorEvent.getBackgroundEnd(),
+                    borderStart,
+                    borderEnd
+                )
+            );
+            graphics.pose().translate(0.0F, 0.0F, 400.0F);
+            int lineY = y;
+            for (int i = 0; i < components.size(); i++) {
+                ClientTooltipComponent component = components.get(i);
+                component.renderText(font, x, lineY, graphics.pose().last().pose(), graphics.bufferSource());
+                lineY += component.getHeight() + (i == 0 ? 2 : 0);
+            }
+            lineY = y;
+            for (int i = 0; i < components.size(); i++) {
+                ClientTooltipComponent component = components.get(i);
+                component.renderImage(font, x, lineY, graphics);
+                lineY += component.getHeight() + (i == 0 ? 2 : 0);
+            }
+            graphics.flush();
+        } finally {
+            graphics.pose().popPose();
+        }
+    }
+
+    /**
+     * Renders a secondary tooltip beside a pinned parent tooltip without obscuring it.
+     */
+    public static void renderNestedTooltip(
+        GuiGraphics graphics,
+        Tooltip nested,
+        Rect parentBounds,
+        int mouseX,
+        int mouseY,
+        int viewportWidth,
+        int viewportHeight
+    ) {
+        TooltipLayout probe = layoutTooltip(nested, mouseX, mouseY, viewportWidth, viewportHeight);
+        if (probe == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        int vw = viewportWidth > 0 ? viewportWidth : (mc != null ? mc.getWindow().getGuiScaledWidth() : 320);
+        int vh = viewportHeight > 0 ? viewportHeight : (mc != null ? mc.getWindow().getGuiScaledHeight() : 240);
+        int rightSpace = vw - (parentBounds.x() + parentBounds.width()) - 8;
+        int nx;
+        if (rightSpace >= probe.width() + 8) {
+            nx = parentBounds.x() + parentBounds.width() + 6;
+        } else {
+            nx = Math.max(4, parentBounds.x() - probe.width() - 8);
+        }
+        int ny = Math.max(4, Math.min(vh - probe.height() - 6, mouseY - 4));
+        TooltipLayout positioned = new TooltipLayout(
+            probe.font(),
+            probe.stackValue(),
+            probe.components(),
+            nx,
+            ny,
+            probe.width(),
+            probe.height(),
+            probe.componentYOffsets(),
+            probe.componentHeights()
+        );
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 120.0F);
+        try {
+            renderTooltipLayout(graphics, positioned, false);
+        } finally {
+            graphics.pose().popPose();
+        }
     }
 
     /**

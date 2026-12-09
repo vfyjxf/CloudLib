@@ -19,7 +19,12 @@ import dev.vfyjxf.cloudlib.api.ui.inworld.space.LayoutSpace;
 import dev.vfyjxf.cloudlib.api.ui.style.StyleEvents;
 import dev.vfyjxf.cloudlib.api.ui.style.Theme;
 import dev.vfyjxf.cloudlib.api.ui.style.Themes;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.PinnedTooltipController;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 import dev.vfyjxf.cloudlib.api.util.MutableLists;
 import dev.vfyjxf.cloudlib.debug.DebugConfig;
 import dev.vfyjxf.cloudlib.debug.Debugs;
@@ -1107,12 +1112,22 @@ public final class Scene {
     // region tooltip
 
     private Tooltip hoverTooltip = new Tooltip();
+    private @Nullable Widget hoverTooltipOwner;
+    private final PinnedTooltipController pinnedTooltip = new PinnedTooltipController();
     private boolean hoverRefreshQueued = false;
     private double queuedHoverMouseX = 0.0;
     private double queuedHoverMouseY = 0.0;
 
     public void setHoverTooltip(Tooltip tooltip) {
         this.hoverTooltip = Checks.checkNotNull(tooltip, "tooltip");
+    }
+
+    public boolean isTooltipPinned() {
+        return pinnedTooltip.isPinned();
+    }
+
+    public void clearPinnedTooltip() {
+        pinnedTooltip.unpin();
     }
 
     public void requestHoverRefresh(double mouseX, double mouseY) {
@@ -1132,11 +1147,15 @@ public final class Scene {
     }
 
     private void refreshHoverTooltip(double mouseX, double mouseY) {
+        if (pinnedTooltip.isPinned()) {
+            return;
+        }
         Tooltip resolved = resolveHoverTooltip(mouseX, mouseY);
         setHoverTooltip(resolved != null ? resolved : Tooltip.create());
     }
 
     private @Nullable Tooltip resolveHoverTooltip(double mouseX, double mouseY) {
+        hoverTooltipOwner = null;
         WidgetPath path = lastHoveredPath;
         if (path == null) {
             return null;
@@ -1149,10 +1168,38 @@ public final class Scene {
             FloatPos local = widget.sceneToLocal(mouseX, mouseY);
             Tooltip tooltip = widget.hoverTooltip((int) local.x, (int) local.y);
             if (tooltip != null && tooltip.notEmpty()) {
+                hoverTooltipOwner = widget;
                 return tooltip;
             }
         }
         return null;
+    }
+
+    private boolean tryPinHoverTooltip(int anchorX, int anchorY) {
+        if (pinnedTooltip.isPinned() || hoverTooltip.isEmpty() || !hoverTooltip.hasInteractiveContent()) {
+            return false;
+        }
+        UiViewportScale scale = viewportScale();
+        ScreenUtil.TooltipLayout layout = ScreenUtil.layoutTooltip(
+            hoverTooltip,
+            anchorX,
+            anchorY,
+            scale.logicalWidth(),
+            scale.logicalHeight()
+        );
+        if (layout == null) {
+            return false;
+        }
+        pinnedTooltip.pin(hoverTooltip, layout, hoverTooltipOwner);
+        return true;
+    }
+
+    private static boolean isShiftDownSafe() {
+        try {
+            return Screen.hasShiftDown();
+        } catch (RuntimeException | LinkageError ignored) {
+            return false;
+        }
     }
 
     private record TooltipInstance(Tooltip tooltip, ClientTooltipPositioner positioner) {}
@@ -1175,8 +1222,24 @@ public final class Scene {
 
         canvas.flushBatch();
 
-        if (hoverTooltip.notEmpty()) {
-            ScreenUtil.renderTooltip(graphics, hoverTooltip, mouseX, mouseY);
+        if (pinnedTooltip.isPinned()) {
+            UiViewportScale scale = viewportScale();
+            pinnedTooltip.render(graphics, mouseX, mouseY, scale.logicalWidth(), scale.logicalHeight());
+        } else if (hoverTooltip.notEmpty()) {
+            if (hoverTooltip.hasInteractiveContent()) {
+                if (isShiftDownSafe() && tryPinHoverTooltip(mouseX, mouseY)) {
+                    UiViewportScale scale = viewportScale();
+                    pinnedTooltip.render(graphics, mouseX, mouseY, scale.logicalWidth(), scale.logicalHeight());
+                } else {
+                    Tooltip withHint = hoverTooltip.copy().add(
+                        Component.translatable("cloudlib.tooltip.pin_hint").withStyle(ChatFormatting.DARK_GRAY),
+                        Tooltip.footer
+                    );
+                    ScreenUtil.renderTooltip(graphics, withHint, mouseX, mouseY);
+                }
+            } else {
+                ScreenUtil.renderTooltip(graphics, hoverTooltip, mouseX, mouseY);
+            }
         }
 
         draggableManager.renderDragging(graphics, mouseX, mouseY, partialTick);
@@ -1414,6 +1477,13 @@ public final class Scene {
         recordPointer(mouseX, mouseY);
         var overlay = activeDebugOverlay();
         if (overlay != null && overlay.mouseClicked(mouseX, mouseY, button)) return true;
+        if (pinnedTooltip.isPinned()) {
+            boolean handled = pinnedTooltip.handleMouseClicked(mouseX, mouseY, button);
+            if (!pinnedTooltip.isPinned()) {
+                refreshHoverTooltip(mouseX, mouseY);
+            }
+            if (handled) return true;
+        }
         Widget target = hitTest(mouseX, mouseY);
         if (target != null) {
             Widget focusable = findFocusable(target, mouseX, mouseY);
@@ -1462,6 +1532,9 @@ public final class Scene {
         recordPointer(mouseX, mouseY);
         var overlay = activeDebugOverlay();
         if (overlay != null && overlay.mouseReleased(mouseX, mouseY, button)) return true;
+        if (pinnedTooltip.isPinned() && pinnedTooltip.contains(mouseX, mouseY)) {
+            return true;
+        }
         Widget target = hitTest(mouseX, mouseY);
         if (target != null) {
             InputContext input = InputContext.fromMouse(mouseX, mouseY, button);
@@ -1520,6 +1593,11 @@ public final class Scene {
         recordPointer(mouseX, mouseY);
         var overlay = activeDebugOverlay();
         if (overlay != null && overlay.mouseMoved(mouseX, mouseY)) return;
+        if (pinnedTooltip.isPinned()) {
+            if (pinnedTooltip.handleMouseMoved(mouseX, mouseY, isShiftDownSafe())) {
+                return;
+            }
+        }
         Widget target = hitTest(mouseX, mouseY);
         if (target != null) {
             target.listeners(InputEvents.onMouseMoved).onMoved(mouseX, mouseY, target.interruptible());
@@ -1610,6 +1688,9 @@ public final class Scene {
         recordPointer(mouseX, mouseY);
         var overlay = activeDebugOverlay();
         if (overlay != null && overlay.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
+        if (pinnedTooltip.isPinned() && pinnedTooltip.handleMouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
+            return true;
+        }
         Widget target = hitTest(mouseX, mouseY);
         if (target != null) {
             var bubble = target.bubble();
@@ -1646,6 +1727,15 @@ public final class Scene {
         }
         var overlay = activeDebugOverlay();
         if (overlay != null && overlay.keyPressed(keyCode, scanCode, modifiers)) return true;
+        if (pinnedTooltip.isPinned() && pinnedTooltip.handleKeyPressed(keyCode)) {
+            refreshHoverTooltip(syntheticPointerX(), syntheticPointerY());
+            return true;
+        }
+        if ((keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT)
+                && !pinnedTooltip.isPinned()
+                && hoverTooltip.hasInteractiveContent()) {
+            tryPinHoverTooltip((int) Math.round(syntheticPointerX()), (int) Math.round(syntheticPointerY()));
+        }
         Widget fw = focusingWidget();
         if (fw == null || !fw.lifecycle.mounted()) return false;
         var localMouse = root.sceneToLocal(syntheticPointerX(), syntheticPointerY());

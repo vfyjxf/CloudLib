@@ -4,3 +4,5 @@ cloudlib:
     empty: Empty
     syncing: Syncing…
     no_container: No container
+  tooltip:
+    pin_hint: Hold Shift to pin & interact
