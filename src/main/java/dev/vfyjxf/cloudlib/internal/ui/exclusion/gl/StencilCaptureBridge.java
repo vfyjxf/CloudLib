@@ -17,11 +17,16 @@ import org.jspecify.annotations.Nullable;
 public final class StencilCaptureBridge {
 
     private static volatile boolean capturing;
+    private static volatile boolean targetAllocated;
 
     private StencilCaptureBridge() {}
 
     static void setCapturing(boolean active) {
         capturing = active;
+    }
+
+    static void setTargetAllocated(boolean allocated) {
+        targetAllocated = allocated;
     }
 
     public static boolean isCapturing() {
@@ -77,6 +82,12 @@ public final class StencilCaptureBridge {
     public static void onMainTargetBindWrite(RenderTarget target, boolean setViewport) {
         if (capturing) {
             ScreenRegionSensorImpl.instance().onMainTargetBindWrite(target, setViewport);
+        }
+    }
+
+    public static void onRenderTargetDestroy(RenderTarget target) {
+        if (capturing || targetAllocated) {
+            ScreenRegionSensorImpl.instance().onRenderTargetDestroy(target);
         }
     }
 

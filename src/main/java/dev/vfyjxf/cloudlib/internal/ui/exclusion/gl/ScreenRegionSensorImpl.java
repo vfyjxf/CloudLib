@@ -304,6 +304,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
         if (!target.ensureReady(attachment.colorTexId(), attachment.width(), attachment.height(), gridW, gridH)) {
             return;
         }
+        StencilCaptureBridge.setTargetAllocated(true);
 
         prevDrawFbo = attachment.drawFbo();
         prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
@@ -445,6 +446,25 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
         }
     }
 
+    void onRenderTargetDestroy(RenderTarget destroyedTarget) {
+        if (!frameCapturing && !target.isAllocated()) {
+            return;
+        }
+        if (!RenderSystem.isOnRenderThread()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        boolean isMain = mc != null && destroyedTarget == mc.getMainRenderTarget();
+        int colorId = destroyedTarget.getColorTextureId();
+        boolean matchesAttached = colorId > 0 && colorId == target.attachedColorTexId();
+        if (frameCapturing && (isMain || matchesAttached)) {
+            abortCaptureState();
+        }
+        if (isMain || matchesAttached) {
+            target.detachColorAttachment();
+        }
+    }
+
     void rearmIfNeeded() {
         if (!frameCapturing || !isEffectivelyRecording()) {
             return;
@@ -576,6 +596,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
         GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
         GlStateManager._stencilMask(0xFF);
         GlStateManager._stencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
+        target.detachColorAttachment();
         GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevDrawFbo);
         if (prevReadFbo != prevDrawFbo) {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
@@ -880,6 +901,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
         pboRing.close();
         target.close();
         shaders.close();
+        StencilCaptureBridge.setTargetAllocated(false);
         lastActiveNanos = 0L;
     }
 

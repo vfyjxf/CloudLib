@@ -15,7 +15,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL21;
+import org.lwjgl.opengl.GL30;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -125,6 +128,60 @@ public final class ScreenStencilExclusionScenario {
                     return pboBinding == 0 && glErr == GL11.GL_NO_ERROR && diag.readbacksCompleted() > 0;
                 })
                 .screenshot("screenStencilExclusion").checkCaptured("screenStencilExclusion")
+                .action("change guiScale and trigger Minecraft#resizeDisplay while sensor is active", ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.options.guiScale().set(1);
+                    mc.resizeDisplay();
+                    leaseRef[0].invalidate();
+                })
+                .waitUntil("stencil snapshot re-synchronizes after guiScale resizeDisplay", () -> {
+                    ScreenOccupancySnapshot snap = leaseRef[0].latest().orElse(null);
+                    Screen current = screenRef[0];
+                    return snap != null
+                            && snap.hasStencilData()
+                            && snap.screenWidth() == current.width
+                            && snap.screenHeight() == current.height
+                            && snap.bitmap().isOccupied(new Pos(80, 120))
+                            && !snap.bitmap().isOccupied(new Pos(8, 8));
+                })
+                .check("mainRenderTarget still receives live panel pixels after guiScale resizeDisplay", () -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    var mainTarget = mc.getMainRenderTarget();
+                    double scale = mc.getWindow().getGuiScale();
+                    int px = (int) Math.round(80.0 * scale);
+                    int py = mainTarget.height - 1 - (int) Math.round(120.0 * scale);
+                    int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+                    ByteBuffer pixel = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
+                    try {
+                        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, mainTarget.frameBufferId);
+                        GL11.glReadPixels(px, py, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+                    } finally {
+                        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+                    }
+                    int r = pixel.get(0) & 0xFF;
+                    int g = pixel.get(1) & 0xFF;
+                    int b = pixel.get(2) & 0xFF;
+                    // Left panel color is 0xFF2B4C7E (R=43, G=76, B=126).
+                    return Math.abs(r - 0x2B) <= 4
+                            && Math.abs(g - 0x4C) <= 4
+                            && Math.abs(b - 0x7E) <= 4
+                            && GL11.glGetError() == GL11.GL_NO_ERROR;
+                })
+                .action("restore guiScale to 2", ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.options.guiScale().set(2);
+                    mc.resizeDisplay();
+                    leaseRef[0].invalidate();
+                })
+                .waitUntil("stencil snapshot re-synchronizes after restoring guiScale to 2", () -> {
+                    ScreenOccupancySnapshot snap = leaseRef[0].latest().orElse(null);
+                    Screen current = screenRef[0];
+                    return snap != null
+                            && snap.hasStencilData()
+                            && snap.screenWidth() == current.width
+                            && snap.screenHeight() == current.height
+                            && snap.bitmap().isOccupied(new Pos(80, 120));
+                })
                 .action("enable custom un-gated fullscreen dimmer", ctx -> {
                     screenRef[0].drawCustomFullscreenDim.set(true);
                     leaseRef[0].invalidate();

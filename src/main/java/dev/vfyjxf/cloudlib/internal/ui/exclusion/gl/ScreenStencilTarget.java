@@ -36,6 +36,7 @@ final class ScreenStencilTarget implements AutoCloseable {
     private int gridTex;
 
     private int attachedColorTexId;
+    private boolean captureDepthAttached;
     private int fbWidth;
     private int fbHeight;
     private int midWidth;
@@ -47,31 +48,37 @@ final class ScreenStencilTarget implements AutoCloseable {
         if (colorTexId <= 0 || fbW <= 0 || fbH <= 0 || gridW <= 0 || gridH <= 0) {
             return false;
         }
-        int prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             if (emptyVao == 0) {
                 emptyVao = GL30.glGenVertexArrays();
             }
             boolean fbResized = fbW != fbWidth || fbH != fbHeight || depthStencilTex == 0 || resolveMaskTex == 0;
-            boolean colorChanged = colorTexId != attachedColorTexId || captureFbo == 0;
             boolean gridResized = gridW != gridWidth || gridH != gridHeight || gridTex == 0 || gridFbo == 0;
 
             if (fbResized) {
                 recreateFramebufferSizedResources(fbW, fbH);
+                captureDepthAttached = false;
             }
-            if (fbResized || colorChanged) {
-                if (captureFbo == 0) {
-                    captureFbo = GL30.glGenFramebuffers();
-                }
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, captureFbo);
-                GL30.glFramebufferTexture2D(
-                    GL30.GL_FRAMEBUFFER,
-                    GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D,
-                    colorTexId,
-                    0
-                );
+            if (captureFbo == 0) {
+                captureFbo = GL30.glGenFramebuffers();
+                captureDepthAttached = false;
+            }
+            // Always attach the live color texture for the duration of this capture pass and detach
+            // it when capture ends. Minecraft's RenderTarget#resize (e.g. on guiScale changes) deletes
+            // and recreates colorTextureId while often reusing the same GL texture name; caching the
+            // attachment across frames would leave captureFbo bound to the orphaned deleted texture.
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, captureFbo);
+            GL30.glFramebufferTexture2D(
+                GL30.GL_FRAMEBUFFER,
+                GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D,
+                colorTexId,
+                0
+            );
+            if (!captureDepthAttached) {
                 GL30.glFramebufferTexture2D(
                     GL30.GL_FRAMEBUFFER,
                     GL30.GL_DEPTH_STENCIL_ATTACHMENT,
@@ -79,22 +86,62 @@ final class ScreenStencilTarget implements AutoCloseable {
                     depthStencilTex,
                     0
                 );
-                int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-                if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                    logger.warn("Screen stencil captureFbo incomplete: status=0x{}", Integer.toHexString(status));
-                    attachedColorTexId = 0;
-                    return false;
-                }
-                attachedColorTexId = colorTexId;
+                captureDepthAttached = true;
             }
+            int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                logger.warn("Screen stencil captureFbo incomplete: status=0x{}", Integer.toHexString(status));
+                GL30.glFramebufferTexture2D(
+                    GL30.GL_FRAMEBUFFER,
+                    GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D,
+                    0,
+                    0
+                );
+                attachedColorTexId = 0;
+                return false;
+            }
+            attachedColorTexId = colorTexId;
             if (gridResized) {
                 recreateGridResources(gridW, gridH);
             }
             return true;
         } finally {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
         }
+    }
+
+    /**
+     * Detaches the borrowed external color texture from {@code captureFbo} once capture finishes
+     * so {@code captureFbo} never retains a stale/zombie reference across RenderTarget resizes.
+     */
+    void detachColorAttachment() {
+        if (captureFbo == 0 || attachedColorTexId == 0) {
+            attachedColorTexId = 0;
+            return;
+        }
+        int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        try {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, captureFbo);
+            GL30.glFramebufferTexture2D(
+                GL30.GL_FRAMEBUFFER,
+                GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D,
+                0,
+                0
+            );
+            attachedColorTexId = 0;
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+        }
+    }
+
+    int attachedColorTexId() {
+        return attachedColorTexId;
     }
 
     private void recreateFramebufferSizedResources(int fbW, int fbH) {
@@ -296,6 +343,7 @@ final class ScreenStencilTarget implements AutoCloseable {
             emptyVao = 0;
         }
         attachedColorTexId = 0;
+        captureDepthAttached = false;
         fbWidth = 0;
         fbHeight = 0;
         midWidth = 0;
