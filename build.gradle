@@ -306,6 +306,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_version            : mod_version,
+            mod_author             : mod_author,
             jei_version            : jei_version
     ]
     inputs.properties replaceProperties
@@ -338,6 +339,22 @@ tasks.withType(JavaCompile).configureEach {
 
 java {
     withSourcesJar()
+}
+
+tasks.named('jar', Jar).configure {
+    from(project.file('LICENSE')) {
+        into ''
+    }
+    manifest {
+        attributes(
+                'Specification-Title': project.mod_name,
+                'Specification-Vendor': project.mod_author,
+                'Specification-Version': '1',
+                'Implementation-Title': project.mod_id,
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': project.mod_author
+        )
+    }
 }
 // configure the maven publication
 publishing {

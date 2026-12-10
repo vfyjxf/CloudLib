@@ -1,18 +1,25 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "MIT License"
+issueTrackerURL = "https://github.com/vfyjxf/CloudLib/issues"
 
 [[mixins]]
 config = "${mod_id}.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
 
 [[mods]]
 modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
+displayURL = "https://github.com/vfyjxf/CloudLib"
+logoFile = "logo.png"
+logoBlur = true
 description = '''
-    A lib mod.
+A modular UI, layout, rendering, and data-synchronization library mod for NeoForge.
 '''
-authors = "vfyjxf_"
+authors = "${mod_author}"
 
 [[dependencies."${mod_id}"]]
 modId = "neoforge"
@@ -33,4 +40,4 @@ modId = "jei"
 type = "required"
 versionRange = "[${jei_version},)"
 ordering = "AFTER"
-side = "BOTH"
+side = "CLIENT"
