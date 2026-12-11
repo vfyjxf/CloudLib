@@ -10,38 +10,36 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Immutable conversion engine. All math is exact, carried on {@link Ratio};
- * conversion paths are resolved by BFS shortest-path over the rule graph and memoized.
+ * Immutable, conservation-enforcing unit conversion engine.
  *
- * <p>Built fluently:
- * <pre>{@code
- * UnitConverter converter = UnitConverter.builder()
- *         .add(TimeUnits.pack())
- *         .add(ItemUnits.pack())
- *         .convert(EnergyUnits.eu, EnergyUnits.fe).by(4)                        // 1 eu = 4 fe
- *         .convert(TimeUnits.second, TimeUnits.tick).fixed().by(20)             // fixed: can't be overridden
- *         .convert(ItemUnits.ingot, ItemUnits.block).forMaterial(iron).by(1, 4) // material override
- *         .convert(ItemUnits.ingot, FluidUnits.millibucket).by(144)             // cross-family bridge
- *         .convert(someUnit, otherUnit).byApproximate(0.9)                      // lossy rule
- *         .build();
- * }</pre>
+ * <p>Exact rules are compiled at {@link Builder#build()} time into two orthogonal layers:
+ * <ol>
+ *     <li><b>Intra-family potential forest</b>: every connected component within a family
+ *     is compiled to exact scales relative to a canonical component root; any conflicting
+ *     exact cycle is rejected at build time, and same-family conversions resolve in O(1)
+ *     without ever routing through another family.</li>
+ *     <li><b>Cross-family anchor bridge graph</b>: cross-family exact bridges reduce to
+ *     connections between component roots and are likewise validated for cycle consistency
+ *     at build time, guaranteeing path-independent conservation of matter across families.</li>
+ * </ol>
  *
- * <p>Besides the family packs ({@code TimeUnits}, {@code EnergyUnits},
- * {@code FluidUnits}, {@code ItemUnits}), two mutually exclusive mod-convention
- * packs are predefined: {@code TicUnits} (Tinkers' Construct 3, 90 mB per ingot)
- * and {@code GtUnits} (GregTech, 144 L per ingot). Their bridges are fixed, so
- * adding both packs to one converter throws {@link RuleConflictException} instead
- * of silently mixing conventions.
+ * <p>Approximate (lossy) rules are isolated in a separate fallback layer: they are one-way
+ * by default (unless explicitly declared {@link Builder.RuleStep#bidirectional()}), never
+ * shadow exact paths, and propagate {@code exact = false}.
  */
 @NullMarked
 public final class UnitConverter {
@@ -52,21 +50,67 @@ public final class UnitConverter {
 
     private record EdgeKey(Unit<?> from, Unit<?> to, @Nullable Namespace material) {}
 
-    private record RuleDef(Ratio ratio, boolean fixed) {}
+    private record UnorderedPair(Unit<?> a, Unit<?> b) {
+        static UnorderedPair of(Unit<?> u1, Unit<?> u2) {
+            return u1.id().toString().compareTo(u2.id().toString()) <= 0
+                    ? new UnorderedPair(u1, u2)
+                    : new UnorderedPair(u2, u1);
+        }
+    }
+
+    private record RuleDef(Ratio ratio, boolean fixed, boolean bidirectional) {}
+
+    private record DirectedEdge(Unit<?> to, Ratio ratio) {}
+
+    private record ComponentScale(Unit<?> root, Ratio scaleToRoot) {
+        static ComponentScale self(Unit<?> unit) {
+            return new ComponentScale(unit, Ratio.one);
+        }
+    }
+
+    private record CompiledScope(
+        Map<Unit<?>, ComponentScale> familyTable,
+        Map<Unit<?>, ComponentScale> bridgeTable
+    ) {}
 
     private record MemoKey(Unit<?> from, Unit<?> to, @Nullable Namespace material) {}
 
     private record SearchNode(Unit<?> unit, Ratio ratio) {}
 
-    private final Map<EdgeKey, RuleDef> edges;
+    private final Map<EdgeKey, RuleDef> exactFamilyRules;
+    private final Map<EdgeKey, RuleDef> exactBridges;
+    private final Map<EdgeKey, RuleDef> lossyRules;
     private final Map<UnitFamily<?>, Unit<?>> baseUnits;
-    private final Map<MemoKey, Ratio> memo = new ConcurrentHashMap<>();
+
+    private final CompiledScope genericScope;
+    private final Map<Namespace, CompiledScope> materialScopes;
+    private final Map<MemoKey, Ratio> lossyMemo = new ConcurrentHashMap<>();
     private final QuantityFormatter formatter;
 
-    private UnitConverter(Map<EdgeKey, RuleDef> edges, Map<UnitFamily<?>, Unit<?>> baseUnits) {
-        this.edges = edges;
+    private UnitConverter(
+        Map<EdgeKey, RuleDef> exactFamilyRules,
+        Map<EdgeKey, RuleDef> exactBridges,
+        Map<EdgeKey, RuleDef> lossyRules,
+        Map<UnitFamily<?>, Unit<?>> baseUnits,
+        CompiledScope genericScope,
+        Map<Namespace, CompiledScope> materialScopes
+    ) {
+        this.exactFamilyRules = exactFamilyRules;
+        this.exactBridges = exactBridges;
+        this.lossyRules = lossyRules;
         this.baseUnits = baseUnits;
+        this.genericScope = genericScope;
+        this.materialScopes = materialScopes;
         this.formatter = new QuantityFormatter(this, UnitNames.defaults());
+    }
+
+    /**
+     * Returns a mutable {@link Builder} pre-populated with all rules and base units
+     * of this converter, allowing downstream plugins or modpacks to derive and override
+     * non-fixed conventions cleanly.
+     */
+    public Builder toBuilder() {
+        return new Builder(exactFamilyRules, exactBridges, lossyRules, baseUnits);
     }
 
     /**
@@ -84,6 +128,10 @@ public final class UnitConverter {
         return Quantity.of(value, unit, this);
     }
 
+    public <F> Quantity<F> quantity(UnitValue<F> value) {
+        return Quantity.of(value, this);
+    }
+
     public <F, T> Quantity<T> convert(long amount, Unit<F> from, Unit<T> to) {
         return convert(Ratio.of(amount), from, to, null);
     }
@@ -97,11 +145,52 @@ public final class UnitConverter {
     }
 
     public <F, T> Quantity<T> convert(Ratio value, Unit<F> from, Unit<T> to, @Nullable Namespace material) {
+        return Quantity.of(convertValue(value, from, to, material), this);
+    }
+
+    /**
+     * Converts a pure {@link UnitValue} to another unit (same-family or cross-family),
+     * returning a pure {@link UnitValue}.
+     */
+    public <F, T> UnitValue<T> convert(UnitValue<F> value, Unit<T> to) {
+        return convert(value, to, null);
+    }
+
+    public <F, T> UnitValue<T> convert(UnitValue<F> value, Unit<T> to, @Nullable Namespace material) {
+        Checks.checkNotNull(value, "value");
+        return convertValue(value.value(), value.unit(), to, material);
+    }
+
+    public <F, T> UnitValue<T> convertValue(Ratio value, Unit<F> from, Unit<T> to, @Nullable Namespace material) {
         Checks.checkNotNull(value, "value");
         Checks.checkNotNull(from, "from");
         Checks.checkNotNull(to, "to");
         Ratio ratio = resolveRatio(from, to, material);
-        return Quantity.of(value.multiply(ratio), to, this);
+        return UnitValue.of(value.multiply(ratio), to);
+    }
+
+    /**
+     * Splits a pure {@link UnitValue} into whole units of {@code target} plus a remainder
+     * expressed in the source unit.
+     */
+    public <F> DiscreteResult<F> convertDiscrete(UnitValue<F> source, Unit<F> target) {
+        return convertDiscrete(source, target, null);
+    }
+
+    public <F> DiscreteResult<F> convertDiscrete(
+        UnitValue<F> source,
+        Unit<F> target,
+        @Nullable Namespace material
+    ) {
+        Checks.checkNotNull(source, "source");
+        Checks.checkNotNull(target, "target");
+        Ratio converted = resolveRatio(source.unit(), target, material);
+        Ratio inTarget = source.value().multiply(converted);
+        long amount = inTarget.floor();
+        Ratio remainderInTarget = inTarget.subtract(Ratio.of(amount));
+        Ratio remainderInSource = remainderInTarget.multiply(resolveRatio(target, source.unit(), material));
+        Quantity<F> remainder = Quantity.of(remainderInSource, source.unit(), this);
+        return new DiscreteResult<>(amount, remainder, remainderInSource.isZero());
     }
 
     /**
@@ -112,6 +201,11 @@ public final class UnitConverter {
         return materialAmount(Ratio.of(amount), unit, material);
     }
 
+    public <F> MaterialAmount materialAmount(UnitValue<F> value, Namespace material) {
+        Checks.checkNotNull(value, "value");
+        return materialAmount(value.value(), value.unit(), material);
+    }
+
     public <F> MaterialAmount materialAmount(Ratio value, Unit<F> unit, Namespace material) {
         Checks.checkNotNull(value, "value");
         Checks.checkNotNull(unit, "unit");
@@ -120,7 +214,7 @@ public final class UnitConverter {
         if (base == null) {
             throw new IllegalStateException("No base unit registered for family " + unit.family().id());
         }
-        Ratio baseValue = convert(value, unit, base, material).value();
+        Ratio baseValue = convertValue(value, unit, base, material).value();
         return new MaterialAmount(material, baseValue, base, this);
     }
 
@@ -140,8 +234,10 @@ public final class UnitConverter {
         Checks.checkNotNull(from, "from");
         Checks.checkNotNull(to, "to");
         if (from.equals(to)) return true;
+        if (resolveExactRatio(from, to, material) != null) return true;
+        if (lossyRules.isEmpty()) return false;
         try {
-            resolveRatio(from, to, material);
+            resolveLossyRatio(from, to, material);
             return true;
         } catch (NoConversionPathException e) {
             return false;
@@ -149,56 +245,339 @@ public final class UnitConverter {
     }
 
     /**
-     * Resolves the exact ratio such that {@code 1 from = ratio to}.
+     * Resolves the ratio such that {@code 1 from = ratio to}.
+     * Always prefers the exact conservation layer; falls back to lossy rules only
+     * when no exact path exists.
      */
     public Ratio resolveRatio(Unit<?> from, Unit<?> to, @Nullable Namespace material) {
         Checks.checkNotNull(from, "from");
         Checks.checkNotNull(to, "to");
         if (from.equals(to)) return Ratio.one;
-        return memo.computeIfAbsent(new MemoKey(from, to, material), key -> bfs(key.from(), key.to(), key.material()));
+        Ratio exact = resolveExactRatio(from, to, material);
+        if (exact != null) return exact;
+        if (!lossyRules.isEmpty()) {
+            return resolveLossyRatio(from, to, material);
+        }
+        throw new NoConversionPathException(from, to);
     }
 
-    private Ratio bfs(Unit<?> from, Unit<?> to, @Nullable Namespace material) {
+    private @Nullable Ratio resolveExactRatio(Unit<?> from, Unit<?> to, @Nullable Namespace material) {
+        CompiledScope scope = material != null ? materialScopes.getOrDefault(material, genericScope) : genericScope;
+        if (from.family().equals(to.family())) {
+            ComponentScale fromScale = scope.familyTable().get(from);
+            ComponentScale toScale = scope.familyTable().get(to);
+            if (fromScale != null && toScale != null && fromScale.root().equals(toScale.root())) {
+                return fromScale.scaleToRoot().divide(toScale.scaleToRoot());
+            }
+            return null;
+        }
+        ComponentScale fromComp = scope.familyTable().getOrDefault(from, ComponentScale.self(from));
+        ComponentScale toComp = scope.familyTable().getOrDefault(to, ComponentScale.self(to));
+        ComponentScale fromBridge = scope.bridgeTable().get(fromComp.root());
+        ComponentScale toBridge = scope.bridgeTable().get(toComp.root());
+        if (fromBridge != null && toBridge != null && fromBridge.root().equals(toBridge.root())) {
+            return fromComp.scaleToRoot()
+                    .multiply(fromBridge.scaleToRoot())
+                    .divide(toBridge.scaleToRoot().multiply(toComp.scaleToRoot()));
+        }
+        return null;
+    }
+
+    private Ratio resolveLossyRatio(Unit<?> from, Unit<?> to, @Nullable Namespace material) {
+        return lossyMemo.computeIfAbsent(new MemoKey(from, to, material), key -> bfsLossy(key.from(), key.to(), key.material()));
+    }
+
+    private Ratio bfsLossy(Unit<?> from, Unit<?> to, @Nullable Namespace material) {
+        boolean sameFamilyOnly = from.family().equals(to.family());
+        Map<Unit<?>, List<DirectedEdge>> adj = buildLossyAdjacency(material, sameFamilyOnly ? from.family() : null);
+
         Deque<SearchNode> queue = new ArrayDeque<>();
         Set<Unit<?>> visited = new HashSet<>();
         queue.add(new SearchNode(from, Ratio.one));
         visited.add(from);
         while (!queue.isEmpty()) {
             SearchNode current = queue.poll();
-            // material-specific edges first, then generic ones
-            for (boolean specific : new boolean[]{true, false}) {
-                for (Map.Entry<EdgeKey, RuleDef> entry : edges.entrySet()) {
-                    EdgeKey edge = entry.getKey();
-                    if (specific != (edge.material() != null)) continue;
-                    if (edge.material() != null && (material == null || !edge.material().equals(material))) continue;
-                    Unit<?> next;
-                    Ratio edgeRatio;
-                    if (edge.from().equals(current.unit())) {
-                        next = edge.to();
-                        edgeRatio = entry.getValue().ratio();
-                    } else if (edge.to().equals(current.unit())) {
-                        next = edge.from();
-                        edgeRatio = entry.getValue().ratio().inverse();
-                    } else {
-                        continue;
-                    }
-                    Ratio nextRatio = current.ratio().multiply(edgeRatio);
-                    if (next.equals(to)) return nextRatio;
-                    if (visited.add(next)) {
-                        queue.add(new SearchNode(next, nextRatio));
-                    }
+            List<DirectedEdge> neighbors = adj.get(current.unit());
+            if (neighbors == null) continue;
+            for (DirectedEdge edge : neighbors) {
+                Ratio nextRatio = current.ratio().multiply(edge.ratio());
+                if (edge.to().equals(to)) return nextRatio;
+                if (visited.add(edge.to())) {
+                    queue.add(new SearchNode(edge.to(), nextRatio));
                 }
             }
         }
         throw new NoConversionPathException(from, to);
     }
 
+    private Map<Unit<?>, List<DirectedEdge>> buildLossyAdjacency(
+        @Nullable Namespace material,
+        @Nullable UnitFamily<?> restrictFamily
+    ) {
+        Map<Unit<?>, List<DirectedEdge>> adj = new HashMap<>();
+
+        // Exact edges (material overrides generic per unordered pair)
+        addEffectiveExactToAdj(exactFamilyRules, material, restrictFamily, adj);
+        if (restrictFamily == null) {
+            addEffectiveExactToAdj(exactBridges, material, null, adj);
+        }
+
+        // Lossy edges: material-specific overrides generic for the same directed pair
+        Map<EdgeKey, RuleDef> effectiveLossy = new LinkedHashMap<>();
+        for (Map.Entry<EdgeKey, RuleDef> entry : lossyRules.entrySet()) {
+            EdgeKey key = entry.getKey();
+            if (key.material() != null) continue;
+            if (restrictFamily != null && (!key.from().family().equals(restrictFamily) || !key.to().family().equals(restrictFamily))) {
+                continue;
+            }
+            effectiveLossy.put(new EdgeKey(key.from(), key.to(), null), entry.getValue());
+        }
+        if (material != null) {
+            for (Map.Entry<EdgeKey, RuleDef> entry : lossyRules.entrySet()) {
+                EdgeKey key = entry.getKey();
+                if (!Objects.equals(material, key.material())) continue;
+                if (restrictFamily != null && (!key.from().family().equals(restrictFamily) || !key.to().family().equals(restrictFamily))) {
+                    continue;
+                }
+                effectiveLossy.put(new EdgeKey(key.from(), key.to(), null), entry.getValue());
+            }
+        }
+        for (Map.Entry<EdgeKey, RuleDef> entry : effectiveLossy.entrySet()) {
+            EdgeKey key = entry.getKey();
+            RuleDef def = entry.getValue();
+            adj.computeIfAbsent(key.from(), k -> new ArrayList<>()).add(new DirectedEdge(key.to(), def.ratio()));
+            if (def.bidirectional()) {
+                adj.computeIfAbsent(key.to(), k -> new ArrayList<>()).add(new DirectedEdge(key.from(), def.ratio().inverse()));
+            }
+        }
+        return adj;
+    }
+
+    private static void addEffectiveExactToAdj(
+        Map<EdgeKey, RuleDef> source,
+        @Nullable Namespace material,
+        @Nullable UnitFamily<?> restrictFamily,
+        Map<Unit<?>, List<DirectedEdge>> adj
+    ) {
+        Map<UnorderedPair, Map.Entry<EdgeKey, RuleDef>> effective = effectiveExactEdges(source, material);
+        for (Map.Entry<EdgeKey, RuleDef> entry : effective.values()) {
+            EdgeKey key = entry.getKey();
+            if (restrictFamily != null && (!key.from().family().equals(restrictFamily) || !key.to().family().equals(restrictFamily))) {
+                continue;
+            }
+            Ratio ratio = entry.getValue().ratio();
+            adj.computeIfAbsent(key.from(), k -> new ArrayList<>()).add(new DirectedEdge(key.to(), ratio));
+            adj.computeIfAbsent(key.to(), k -> new ArrayList<>()).add(new DirectedEdge(key.from(), ratio.inverse()));
+        }
+    }
+
+    private static Map<UnorderedPair, Map.Entry<EdgeKey, RuleDef>> effectiveExactEdges(
+        Map<EdgeKey, RuleDef> source,
+        @Nullable Namespace material
+    ) {
+        Map<UnorderedPair, Map.Entry<EdgeKey, RuleDef>> effective = new LinkedHashMap<>();
+        for (Map.Entry<EdgeKey, RuleDef> entry : source.entrySet()) {
+            if (entry.getKey().material() == null) {
+                effective.put(UnorderedPair.of(entry.getKey().from(), entry.getKey().to()), entry);
+            }
+        }
+        if (material != null) {
+            for (Map.Entry<EdgeKey, RuleDef> entry : source.entrySet()) {
+                if (Objects.equals(material, entry.getKey().material())) {
+                    effective.put(UnorderedPair.of(entry.getKey().from(), entry.getKey().to()), entry);
+                }
+            }
+        }
+        return effective;
+    }
+
+    private static CompiledScope compileScope(
+        @Nullable Namespace material,
+        Map<EdgeKey, RuleDef> exactFamilyRules,
+        Map<EdgeKey, RuleDef> exactBridges,
+        Map<UnitFamily<?>, Unit<?>> baseUnits
+    ) {
+        Map<Unit<?>, ComponentScale> familyTable = compileFamilyTable(material, exactFamilyRules, baseUnits);
+        Map<Unit<?>, ComponentScale> bridgeTable = compileBridgeTable(material, exactBridges, familyTable);
+        return new CompiledScope(
+            Collections.unmodifiableMap(familyTable),
+            Collections.unmodifiableMap(bridgeTable)
+        );
+    }
+
+    private static Map<Unit<?>, ComponentScale> compileFamilyTable(
+        @Nullable Namespace material,
+        Map<EdgeKey, RuleDef> exactFamilyRules,
+        Map<UnitFamily<?>, Unit<?>> baseUnits
+    ) {
+        Map<UnorderedPair, Map.Entry<EdgeKey, RuleDef>> effective = effectiveExactEdges(exactFamilyRules, material);
+        Map<UnitFamily<?>, Map<Unit<?>, List<DirectedEdge>>> byFamily = new LinkedHashMap<>();
+        for (Map.Entry<EdgeKey, RuleDef> entry : effective.values()) {
+            EdgeKey key = entry.getKey();
+            Ratio ratio = entry.getValue().ratio();
+            Map<Unit<?>, List<DirectedEdge>> adj = byFamily.computeIfAbsent(key.from().family(), k -> new LinkedHashMap<>());
+            adj.computeIfAbsent(key.from(), k -> new ArrayList<>()).add(new DirectedEdge(key.to(), ratio));
+            adj.computeIfAbsent(key.to(), k -> new ArrayList<>()).add(new DirectedEdge(key.from(), ratio.inverse()));
+        }
+
+        Map<Unit<?>, ComponentScale> table = new LinkedHashMap<>();
+        for (Map.Entry<UnitFamily<?>, Map<Unit<?>, List<DirectedEdge>>> famEntry : byFamily.entrySet()) {
+            UnitFamily<?> family = famEntry.getKey();
+            Map<Unit<?>, List<DirectedEdge>> adj = famEntry.getValue();
+            Unit<?> preferredBase = baseUnits.get(family);
+
+            List<Unit<?>> seeds = new ArrayList<>(adj.keySet());
+            if (preferredBase != null && adj.containsKey(preferredBase)) {
+                seeds.remove(preferredBase);
+                seeds.addFirst(preferredBase);
+            }
+
+            for (Unit<?> seed : seeds) {
+                if (table.containsKey(seed)) continue;
+                buildPotentialComponent(
+                    seed,
+                    adj,
+                    table,
+                    "family " + family.id() + (material != null ? " (material " + material + ")" : "")
+                );
+            }
+        }
+        return table;
+    }
+
+    private static Map<Unit<?>, ComponentScale> compileBridgeTable(
+        @Nullable Namespace material,
+        Map<EdgeKey, RuleDef> exactBridges,
+        Map<Unit<?>, ComponentScale> familyTable
+    ) {
+        // Reduce generic bridges to component-root pairs first
+        Map<UnorderedPair, DirectedRootBridge> reduced = new LinkedHashMap<>();
+        for (Map.Entry<EdgeKey, RuleDef> entry : exactBridges.entrySet()) {
+            if (entry.getKey().material() != null) continue;
+            putReducedBridge(entry.getKey(), entry.getValue().ratio(), familyTable, reduced, null);
+        }
+
+        // Material-specific bridges override generic bridges on the same component-root pair
+        if (material != null) {
+            Map<UnorderedPair, DirectedRootBridge> matReduced = new LinkedHashMap<>();
+            for (Map.Entry<EdgeKey, RuleDef> entry : exactBridges.entrySet()) {
+                if (!Objects.equals(material, entry.getKey().material())) continue;
+                putReducedBridge(entry.getKey(), entry.getValue().ratio(), familyTable, matReduced, material);
+            }
+            reduced.putAll(matReduced);
+        }
+
+        Map<Unit<?>, List<DirectedEdge>> adj = new LinkedHashMap<>();
+        for (DirectedRootBridge bridge : reduced.values()) {
+            adj.computeIfAbsent(bridge.fromRoot(), k -> new ArrayList<>())
+                    .add(new DirectedEdge(bridge.toRoot(), bridge.ratio()));
+            adj.computeIfAbsent(bridge.toRoot(), k -> new ArrayList<>())
+                    .add(new DirectedEdge(bridge.fromRoot(), bridge.ratio().inverse()));
+        }
+
+        Map<Unit<?>, ComponentScale> table = new LinkedHashMap<>();
+        for (Unit<?> seed : adj.keySet()) {
+            if (table.containsKey(seed)) continue;
+            buildPotentialComponent(
+                seed,
+                adj,
+                table,
+                "cross-family bridges" + (material != null ? " (material " + material + ")" : "")
+            );
+        }
+        return table;
+    }
+
+    private record DirectedRootBridge(Unit<?> fromRoot, Unit<?> toRoot, Ratio ratio) {}
+
+    private static void putReducedBridge(
+        EdgeKey key,
+        Ratio ratio,
+        Map<Unit<?>, ComponentScale> familyTable,
+        Map<UnorderedPair, DirectedRootBridge> target,
+        @Nullable Namespace material
+    ) {
+        ComponentScale fromComp = familyTable.getOrDefault(key.from(), ComponentScale.self(key.from()));
+        ComponentScale toComp = familyTable.getOrDefault(key.to(), ComponentScale.self(key.to()));
+        // 1 from = ratio * to  =>  fromScale * fromRoot = ratio * toScale * toRoot
+        // => 1 fromRoot = (ratio * toScale / fromScale) * toRoot
+        Ratio anchorRatio = ratio.multiply(toComp.scaleToRoot()).divide(fromComp.scaleToRoot());
+        UnorderedPair rootPair = UnorderedPair.of(fromComp.root(), toComp.root());
+        DirectedRootBridge existing = target.get(rootPair);
+        if (existing != null) {
+            Ratio expected = existing.fromRoot().equals(fromComp.root())
+                    ? existing.ratio()
+                    : existing.ratio().inverse();
+            if (!expected.equals(anchorRatio)) {
+                throw new RuleConflictException(
+                    "Conservation violation across " + fromComp.root() + " <-> " + toComp.root()
+                            + (material != null ? " (material " + material + ")" : "")
+                            + ": conflicting bridge ratios " + expected + " vs " + anchorRatio
+                );
+            }
+            return;
+        }
+        target.put(rootPair, new DirectedRootBridge(fromComp.root(), toComp.root(), anchorRatio));
+    }
+
+    private static void buildPotentialComponent(
+        Unit<?> root,
+        Map<Unit<?>, List<DirectedEdge>> adj,
+        Map<Unit<?>, ComponentScale> table,
+        String contextLabel
+    ) {
+        Deque<Unit<?>> queue = new ArrayDeque<>();
+        table.put(root, new ComponentScale(root, Ratio.one));
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            Unit<?> current = queue.poll();
+            Ratio currentScale = Objects.requireNonNull(table.get(current)).scaleToRoot();
+            List<DirectedEdge> neighbors = adj.get(current);
+            if (neighbors == null) continue;
+            for (DirectedEdge edge : neighbors) {
+                // 1 current = edge.ratio * next  =>  currentScale * root = edge.ratio * nextScale * root
+                // => nextScale = currentScale / edge.ratio
+                Ratio expectedNextScale = currentScale.divide(edge.ratio());
+                ComponentScale existing = table.get(edge.to());
+                if (existing == null) {
+                    table.put(edge.to(), new ComponentScale(root, expectedNextScale));
+                    queue.add(edge.to());
+                } else if (!existing.scaleToRoot().equals(expectedNextScale)) {
+                    throw new RuleConflictException(
+                        "Conservation violation in " + contextLabel + ": cycle through "
+                                + current + " -> " + edge.to() + " yields conflicting scale "
+                                + expectedNextScale + " vs " + existing.scaleToRoot()
+                    );
+                }
+            }
+        }
+    }
+
     public static final class Builder {
 
-        private final Map<EdgeKey, RuleDef> edges = new LinkedHashMap<>();
-        private final Map<UnitFamily<?>, Unit<?>> baseUnits = new LinkedHashMap<>();
+        private final Map<EdgeKey, RuleDef> exactFamilyRules;
+        private final Map<EdgeKey, RuleDef> exactBridges;
+        private final Map<EdgeKey, RuleDef> lossyRules;
+        private final Map<UnitFamily<?>, Unit<?>> baseUnits;
 
-        private Builder() {}
+        private Builder() {
+            this.exactFamilyRules = new LinkedHashMap<>();
+            this.exactBridges = new LinkedHashMap<>();
+            this.lossyRules = new LinkedHashMap<>();
+            this.baseUnits = new LinkedHashMap<>();
+        }
+
+        private Builder(
+            Map<EdgeKey, RuleDef> exactFamilyRules,
+            Map<EdgeKey, RuleDef> exactBridges,
+            Map<EdgeKey, RuleDef> lossyRules,
+            Map<UnitFamily<?>, Unit<?>> baseUnits
+        ) {
+            this.exactFamilyRules = new LinkedHashMap<>(exactFamilyRules);
+            this.exactBridges = new LinkedHashMap<>(exactBridges);
+            this.lossyRules = new LinkedHashMap<>(lossyRules);
+            this.baseUnits = new LinkedHashMap<>(baseUnits);
+        }
 
         /**
          * Starts a rule registration: {@code 1 from = ratio to}. At the terminal
@@ -257,23 +636,48 @@ public final class UnitConverter {
         }
 
         public UnitConverter build() {
+            Map<EdgeKey, RuleDef> exactFamCopy = Collections.unmodifiableMap(new LinkedHashMap<>(exactFamilyRules));
+            Map<EdgeKey, RuleDef> exactBridgeCopy = Collections.unmodifiableMap(new LinkedHashMap<>(exactBridges));
+            Map<EdgeKey, RuleDef> lossyCopy = Collections.unmodifiableMap(new LinkedHashMap<>(lossyRules));
+            Map<UnitFamily<?>, Unit<?>> baseCopy = Collections.unmodifiableMap(new LinkedHashMap<>(baseUnits));
+
+            CompiledScope generic = compileScope(null, exactFamCopy, exactBridgeCopy, baseCopy);
+
+            Set<Namespace> materials = new LinkedHashSet<>();
+            for (EdgeKey key : exactFamCopy.keySet()) {
+                if (key.material() != null) materials.add(key.material());
+            }
+            for (EdgeKey key : exactBridgeCopy.keySet()) {
+                if (key.material() != null) materials.add(key.material());
+            }
+
+            Map<Namespace, CompiledScope> matScopes = new LinkedHashMap<>();
+            for (Namespace mat : materials) {
+                matScopes.put(mat, compileScope(mat, exactFamCopy, exactBridgeCopy, baseCopy));
+            }
+
             return new UnitConverter(
-                Collections.unmodifiableMap(new LinkedHashMap<>(edges)),
-                Collections.unmodifiableMap(new LinkedHashMap<>(baseUnits))
+                exactFamCopy,
+                exactBridgeCopy,
+                lossyCopy,
+                baseCopy,
+                generic,
+                Collections.unmodifiableMap(matScopes)
             );
         }
 
         /**
          * The fluent second stage of {@link #convert(Unit, Unit)}. Modifiers
-         * ({@link #fixed()}, {@link #forMaterial(Namespace)}) return the step and are
-         * combinable in either order; the {@code by*(...)} terminals finish the
-         * registration and return the builder for chaining.
+         * ({@link #fixed()}, {@link #forMaterial(Namespace)}, {@link #bidirectional()})
+         * return the step and are combinable in any order; the {@code by*(...)} terminals
+         * finish the registration and return the builder for chaining.
          */
         public final class RuleStep {
 
             private final Unit<?> from;
             private final Unit<?> to;
             private boolean fixed;
+            private boolean bidirectional;
             private @Nullable Namespace material;
 
             private RuleStep(Unit<?> from, Unit<?> to) {
@@ -286,6 +690,14 @@ public final class UnitConverter {
              */
             public RuleStep fixed() {
                 this.fixed = true;
+                return this;
+            }
+
+            /**
+             * Marks an approximate/lossy rule as bidirectional (exact rules are always bidirectional).
+             */
+            public RuleStep bidirectional() {
+                this.bidirectional = true;
                 return this;
             }
 
@@ -307,12 +719,16 @@ public final class UnitConverter {
 
             public Builder by(Ratio ratio) {
                 Checks.checkNotNull(ratio, "ratio");
+                boolean effectiveBidirectional = ratio.isExact() || bidirectional;
                 if (from.family().equals(to.family())) {
-                    return putRule(from, to, ratio, fixed, material);
+                    return putRule(from, to, ratio, fixed, effectiveBidirectional, material);
                 }
-                return putBridge(from, to, ratio, fixed, material);
+                return putBridge(from, to, ratio, fixed, effectiveBidirectional, material);
             }
 
+            /**
+             * Registers a lossy/approximate rule (one-way by default unless {@link #bidirectional()} is set).
+             */
             public Builder byApproximate(double value) {
                 return by(Ratio.approximate(value));
             }
@@ -324,65 +740,119 @@ public final class UnitConverter {
 
         private void apply(UnitRule rule) {
             switch (rule.kind()) {
-                case rule, matter -> putRule(rule.from(), rule.to(), rule.ratio(), rule.fixed(), rule.material());
-                case bridge -> putBridge(rule.from(), rule.to(), rule.ratio(), rule.fixed(), rule.material());
+                case rule, matter -> putRule(
+                    rule.from(),
+                    rule.to(),
+                    rule.ratio(),
+                    rule.fixed(),
+                    rule.bidirectional(),
+                    rule.material()
+                );
+                case bridge -> putBridge(
+                    rule.from(),
+                    rule.to(),
+                    rule.ratio(),
+                    rule.fixed(),
+                    rule.bidirectional(),
+                    rule.material()
+                );
             }
         }
 
-        private Builder putRule(Unit<?> from, Unit<?> to, Ratio ratio, boolean fixed, @Nullable Namespace material) {
+        private Builder putRule(
+            Unit<?> from,
+            Unit<?> to,
+            Ratio ratio,
+            boolean fixed,
+            boolean bidirectional,
+            @Nullable Namespace material
+        ) {
             checkPositive(ratio);
+            Checks.checkArgument(!from.equals(to), "Rule endpoints must be distinct: %s", from);
             Checks.checkArgument(
                 from.family().equals(to.family()),
                 "Rule endpoints must be in the same family: %s vs %s",
                 from.family().id(),
                 to.family().id()
             );
-            return put(new EdgeKey(from, to, material), new RuleDef(ratio, fixed));
+            return putEdge(new EdgeKey(from, to, material), new RuleDef(ratio, fixed, bidirectional), true);
         }
 
-        private Builder putBridge(Unit<?> from, Unit<?> to, Ratio ratio, boolean fixed, @Nullable Namespace material) {
+        private Builder putBridge(
+            Unit<?> from,
+            Unit<?> to,
+            Ratio ratio,
+            boolean fixed,
+            boolean bidirectional,
+            @Nullable Namespace material
+        ) {
             checkPositive(ratio);
             Checks.checkArgument(
                 !from.family().equals(to.family()),
                 "Bridge endpoints must be in different families: %s",
                 from.family().id()
             );
-            return put(new EdgeKey(from, to, material), new RuleDef(ratio, fixed));
+            return putEdge(new EdgeKey(from, to, material), new RuleDef(ratio, fixed, bidirectional), false);
         }
 
-        private Builder put(EdgeKey key, RuleDef def) {
-            RuleDef existing = edges.get(key);
+        private Builder putEdge(EdgeKey key, RuleDef def, boolean sameFamily) {
+            Map<EdgeKey, RuleDef> exactMap = sameFamily ? exactFamilyRules : exactBridges;
+            Map<EdgeKey, RuleDef> targetMap = def.ratio().isExact() ? exactMap : lossyRules;
+            Map<EdgeKey, RuleDef> otherMap = def.ratio().isExact() ? lossyRules : exactMap;
+
+            // Check direct & reverse conflicts in both exact and lossy maps
+            checkAndClearExisting(exactMap, key, def, true);
+            checkAndClearExisting(lossyRules, key, def, false);
+
+            // If we're switching exact <-> lossy for the same pair, ensure the other map is cleared
+            otherMap.remove(key);
+            if (def.bidirectional()) {
+                otherMap.remove(new EdgeKey(key.to(), key.from(), key.material()));
+            }
+
+            targetMap.put(key, def);
+            return this;
+        }
+
+        private static void checkAndClearExisting(
+            Map<EdgeKey, RuleDef> map,
+            EdgeKey key,
+            RuleDef incoming,
+            boolean isExactMap
+        ) {
+            RuleDef existing = map.get(key);
             if (existing != null) {
                 if (existing.fixed()) {
                     throw new RuleConflictException(
                         "Fixed rule " + key.from() + " -> " + key.to() + " can't be overridden"
                     );
                 }
-                if (existing.ratio().equals(def.ratio())) {
+                if (existing.ratio().equals(incoming.ratio())
+                        && existing.ratio().isExact() == incoming.ratio().isExact()
+                        && existing.bidirectional() == incoming.bidirectional()) {
                     throw new RuleConflictException(
-                        "Duplicate rule " + key.from() + " -> " + key.to() + " with ratio " + def.ratio()
+                        "Duplicate rule " + key.from() + " -> " + key.to() + " with ratio " + incoming.ratio()
                     );
                 }
-                edges.put(key, def);
-                return this;
+                map.remove(key);
             }
             EdgeKey reverse = new EdgeKey(key.to(), key.from(), key.material());
-            RuleDef existingReverse = edges.get(reverse);
-            if (existingReverse != null) {
+            RuleDef existingReverse = map.get(reverse);
+            if (existingReverse != null && (isExactMap || existingReverse.bidirectional() || incoming.bidirectional())) {
                 if (existingReverse.fixed()) {
                     throw new RuleConflictException(
                         "Fixed rule " + reverse.from() + " -> " + reverse.to() + " can't be overridden"
                     );
                 }
-                if (existingReverse.ratio().equals(def.ratio().inverse())) {
+                if (existingReverse.ratio().equals(incoming.ratio().inverse())
+                        && existingReverse.ratio().isExact() == incoming.ratio().isExact()
+                        && existingReverse.bidirectional() == incoming.bidirectional()) {
                     throw new RuleConflictException(
                         "Duplicate rule " + key.from() + " -> " + key.to() + " (already defined in reverse)"
                     );
                 }
-                edges.remove(reverse);
+                map.remove(reverse);
             }
-            edges.put(key, def);
-            return this;
         }
 
         private static void checkPositive(Ratio ratio) {

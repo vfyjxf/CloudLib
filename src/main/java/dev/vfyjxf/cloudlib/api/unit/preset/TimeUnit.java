@@ -1,4 +1,4 @@
-package dev.vfyjxf.cloudlib.api.unit.units;
+package dev.vfyjxf.cloudlib.api.unit.preset;
 
 import dev.vfyjxf.cloudlib.api.unit.Ratio;
 import dev.vfyjxf.cloudlib.api.unit.Unit;
@@ -18,14 +18,14 @@ import java.util.List;
  * This class itself is the family marker type.
  */
 @NullMarked
-public final class TimeUnits {
+public final class TimeUnit {
 
-    public static final UnitFamily<TimeUnits> family = UnitFamily.measure(Namespace.ofMc("time"));
+    public static final UnitFamily<TimeUnit> family = UnitFamily.measure(Namespace.ofMc("time"));
 
-    public static final Unit<TimeUnits> tick = Unit.of(family, Namespace.ofMc("tick"));
-    public static final Unit<TimeUnits> second = Unit.of(family, Namespace.ofMc("second"));
-    public static final Unit<TimeUnits> minute = Unit.of(family, Namespace.ofMc("minute"));
-    public static final Unit<TimeUnits> hour = Unit.of(family, Namespace.ofMc("hour"));
+    public static final Unit<TimeUnit> tick = Unit.of(family, Namespace.ofMc("tick"));
+    public static final Unit<TimeUnit> second = Unit.of(family, Namespace.ofMc("second"));
+    public static final Unit<TimeUnit> minute = Unit.of(family, Namespace.ofMc("minute"));
+    public static final Unit<TimeUnit> hour = Unit.of(family, Namespace.ofMc("hour"));
 
     public static final ImmutableList<UnitRule> rules = Lists.immutable.of(
         UnitRule.fixedRule(second, tick, Ratio.of(20)),
@@ -47,5 +47,5 @@ public final class TimeUnits {
         return UnitPack.of(rules);
     }
 
-    private TimeUnits() {}
+    private TimeUnit() {}
 }

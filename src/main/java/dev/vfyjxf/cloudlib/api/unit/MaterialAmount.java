@@ -4,14 +4,16 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.jspecify.annotations.NullMarked;
 
+import java.util.Objects;
+
 /**
  * An amount of a specific material, normalized to the base unit of a matter family.
- * Two amounts of the same material can be compared across families and units
- * (1 iron ingot ≡ 144 mB molten iron ≡ 9 iron nuggets), and converted back to
- * any unit as a conversion hub.
+ * Two amounts of the same material can be compared, added, and subtracted across
+ * families and units (1 iron ingot ≡ 144 mB molten iron ≡ 9 iron nuggets), and
+ * converted back to any unit as a conversion hub.
  */
 @NullMarked
-public final class MaterialAmount {
+public final class MaterialAmount implements Comparable<MaterialAmount> {
 
     private final Namespace material;
     private final Ratio value;
@@ -65,11 +67,80 @@ public final class MaterialAmount {
     }
 
     /**
-     * Converts this amount into any unit; material-specific rules apply.
+     * Adds another amount of the same material (converting across families if needed).
+     */
+    public MaterialAmount add(MaterialAmount other) {
+        Checks.checkNotNull(other, "other");
+        Checks.checkArgument(
+            material.equals(other.material),
+            "Cannot add different materials: %s vs %s",
+            material,
+            other.material
+        );
+        Ratio otherInBase = baseUnit.equals(other.baseUnit)
+                ? other.value
+                : converter.convert(other.value, other.baseUnit, baseUnit, material).value();
+        return new MaterialAmount(material, value.add(otherInBase), baseUnit, converter);
+    }
+
+    /**
+     * Subtracts another amount of the same material (converting across families if needed).
+     */
+    public MaterialAmount subtract(MaterialAmount other) {
+        Checks.checkNotNull(other, "other");
+        Checks.checkArgument(
+            material.equals(other.material),
+            "Cannot subtract different materials: %s vs %s",
+            material,
+            other.material
+        );
+        Ratio otherInBase = baseUnit.equals(other.baseUnit)
+                ? other.value
+                : converter.convert(other.value, other.baseUnit, baseUnit, material).value();
+        return new MaterialAmount(material, value.subtract(otherInBase), baseUnit, converter);
+    }
+
+    @Override
+    public int compareTo(MaterialAmount other) {
+        Checks.checkNotNull(other, "other");
+        Checks.checkArgument(
+            material.equals(other.material),
+            "Cannot compare different materials: %s vs %s",
+            material,
+            other.material
+        );
+        Ratio otherInBase = baseUnit.equals(other.baseUnit)
+                ? other.value
+                : converter.convert(other.value, other.baseUnit, baseUnit, material).value();
+        return value.compareTo(otherInBase);
+    }
+
+    /**
+     * Converts this amount into any unit as a bound {@link Quantity}; material-specific rules apply.
      */
     public <F> Quantity<F> to(Unit<F> target) {
         Checks.checkNotNull(target, "target");
         return converter.convert(value, baseUnit, target, material);
+    }
+
+    /**
+     * Converts this amount into any unit as a pure {@link UnitValue}; material-specific rules apply.
+     */
+    public <F> UnitValue<F> toValue(Unit<F> target) {
+        Checks.checkNotNull(target, "target");
+        return converter.convertValue(value, baseUnit, target, material);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof MaterialAmount other)) return false;
+        return material.equals(other.material) && value.equals(other.value) && baseUnit.equals(other.baseUnit);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(material, value, baseUnit);
     }
 
     @Override

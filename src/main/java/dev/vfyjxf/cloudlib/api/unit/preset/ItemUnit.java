@@ -1,4 +1,4 @@
-package dev.vfyjxf.cloudlib.api.unit.units;
+package dev.vfyjxf.cloudlib.api.unit.preset;
 
 import dev.vfyjxf.cloudlib.api.unit.Ratio;
 import dev.vfyjxf.cloudlib.api.unit.Unit;
@@ -19,32 +19,32 @@ import java.util.List;
  * This class itself is the family marker type.
  */
 @NullMarked
-public final class ItemUnits {
+public final class ItemUnit {
 
-    public static final UnitFamily<ItemUnits> family = UnitFamily.matter(Namespace.ofMc("item"));
+    public static final UnitFamily<ItemUnit> family = UnitFamily.matter(Namespace.ofMc("item"));
 
-    public static final Unit<ItemUnits> ingot = Unit.of(family, Namespace.ofMc("ingot"));
-    public static final Unit<ItemUnits> block = Unit.of(family, Namespace.ofMc("block"));
-    public static final Unit<ItemUnits> nugget = Unit.of(family, Namespace.ofMc("nugget"));
-    public static final Unit<ItemUnits> dust = Unit.of(family, Namespace.ofMc("dust"));
-    public static final Unit<ItemUnits> smallDust = Unit.of(family, Namespace.ofMc("small_dust"));
-    public static final Unit<ItemUnits> tinyDust = Unit.of(family, Namespace.ofMc("tiny_dust"));
+    public static final Unit<ItemUnit> ingot = Unit.of(family, Namespace.ofMc("ingot"));
+    public static final Unit<ItemUnit> block = Unit.of(family, Namespace.ofMc("block"));
+    public static final Unit<ItemUnit> nugget = Unit.of(family, Namespace.ofMc("nugget"));
+    public static final Unit<ItemUnit> dust = Unit.of(family, Namespace.ofMc("dust"));
+    public static final Unit<ItemUnit> smallDust = Unit.of(family, Namespace.ofMc("small_dust"));
+    public static final Unit<ItemUnit> tinyDust = Unit.of(family, Namespace.ofMc("tiny_dust"));
     /**
      * Definition only, without default rules on purpose: metal blocks are 9 ingots
      * while gem blocks are 9 gems, so a generic {@code block}/{@code ingot} ↔ gem rule
      * would wrongly equate ingot and gem transitively. Wire gem conversions per
-     * material or via a convention pack such as {@link TicUnits}.
+     * material or via a convention pack such as {@link TicUnit}.
      */
-    public static final Unit<ItemUnits> gem = Unit.of(family, Namespace.ofMc("gem"));
+    public static final Unit<ItemUnit> gem = Unit.of(family, Namespace.ofMc("gem"));
 
-    public static final Unit<ItemUnits> plate = Unit.of(family, Namespace.ofMc("plate"));
-    public static final Unit<ItemUnits> gear = Unit.of(family, Namespace.ofMc("gear"));
-    public static final Unit<ItemUnits> rod = Unit.of(family, Namespace.ofMc("rod"));
+    public static final Unit<ItemUnit> plate = Unit.of(family, Namespace.ofMc("plate"));
+    public static final Unit<ItemUnit> gear = Unit.of(family, Namespace.ofMc("gear"));
+    public static final Unit<ItemUnit> rod = Unit.of(family, Namespace.ofMc("rod"));
 
     /**
      * The conventional base unit of this family, for use with {@code baseUnit(...)}.
      */
-    public static final Unit<ItemUnits> base = ingot;
+    public static final Unit<ItemUnit> base = ingot;
 
     public static final ImmutableList<UnitRule> rules = Lists.immutable.of(
         UnitRule.matter(ingot, nugget, Ratio.of(9)),
@@ -67,5 +67,5 @@ public final class ItemUnits {
         return UnitPack.of(rules, base);
     }
 
-    private ItemUnits() {}
+    private ItemUnit() {}
 }

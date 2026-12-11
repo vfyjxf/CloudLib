@@ -206,7 +206,7 @@ public final class Ratio implements Comparable<Ratio> {
     }
 
     /**
-     * Returns the exact integral value, or throws if this ratio is not integral.
+     * Returns the exact integral value, or throws if not integral or out of {@code long} range.
      */
     public long toLongExact() {
         if (!isIntegral()) throw new InexactResultException("Ratio " + this + " is not an integer");
@@ -217,13 +217,28 @@ public final class Ratio implements Comparable<Ratio> {
         }
     }
 
-    public long floor() {
+    /**
+     * Exact mathematical floor toward negative infinity without {@code long} truncation.
+     */
+    public BigInteger floorBig() {
         BigInteger[] divRem = numerator.divideAndRemainder(denominator);
         BigInteger quotient = divRem[0];
         if (divRem[1].signum() != 0 && numerator.signum() < 0) {
             quotient = quotient.subtract(BigInteger.ONE);
         }
-        return quotient.longValue();
+        return quotient;
+    }
+
+    /**
+     * Floor toward negative infinity as {@code long}; throws {@link InexactResultException}
+     * if the floored value overflows {@code long}.
+     */
+    public long floor() {
+        try {
+            return floorBig().longValueExact();
+        } catch (ArithmeticException e) {
+            throw new InexactResultException("Floored ratio " + this + " overflows long", e);
+        }
     }
 
     public double toDouble() {

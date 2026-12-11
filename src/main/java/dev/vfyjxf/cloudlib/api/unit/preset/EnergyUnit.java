@@ -1,4 +1,4 @@
-package dev.vfyjxf.cloudlib.api.unit.units;
+package dev.vfyjxf.cloudlib.api.unit.preset;
 
 import dev.vfyjxf.cloudlib.api.unit.Ratio;
 import dev.vfyjxf.cloudlib.api.unit.Unit;
@@ -18,12 +18,12 @@ import java.util.List;
  * This class itself is the family marker type.
  */
 @NullMarked
-public final class EnergyUnits {
+public final class EnergyUnit {
 
-    public static final UnitFamily<EnergyUnits> family = UnitFamily.measure(Namespace.ofMc("energy"));
+    public static final UnitFamily<EnergyUnit> family = UnitFamily.measure(Namespace.ofMc("energy"));
 
-    public static final Unit<EnergyUnits> eu = Unit.of(family, Namespace.ofMc("eu"));
-    public static final Unit<EnergyUnits> fe = Unit.of(family, Namespace.ofMc("fe"));
+    public static final Unit<EnergyUnit> eu = Unit.of(family, Namespace.ofMc("eu"));
+    public static final Unit<EnergyUnit> fe = Unit.of(family, Namespace.ofMc("fe"));
 
     public static final ImmutableList<UnitRule> rules = Lists.immutable.of(UnitRule.rule(eu, fe, Ratio.of(4)));
 
@@ -41,5 +41,5 @@ public final class EnergyUnits {
         return UnitPack.of(rules);
     }
 
-    private EnergyUnits() {}
+    private EnergyUnit() {}
 }

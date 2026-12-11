@@ -6,10 +6,11 @@ import dev.vfyjxf.cloudlib.util.Checks;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigInteger;
 import java.util.Objects;
 
 /**
- * An exact value bound to a unit, holding a converter back-reference for chained operations.
+ * A {@link UnitValue} bound to a {@link UnitConverter} for chained conversions.
  *
  * @param <F> phantom family marker; same-family operations are compile-time enforced
  */
@@ -17,28 +18,33 @@ import java.util.Objects;
 public final class Quantity<F> {
 
     public static <F> Quantity<F> of(Ratio value, Unit<F> unit, UnitConverter converter) {
-        return new Quantity<>(value, unit, converter);
+        return new Quantity<>(UnitValue.of(value, unit), converter);
     }
 
-    private final Ratio value;
-    private final Unit<F> unit;
+    public static <F> Quantity<F> of(UnitValue<F> amount, UnitConverter converter) {
+        return new Quantity<>(amount, converter);
+    }
+
+    private final UnitValue<F> amount;
     private final UnitConverter converter;
 
-    private Quantity(Ratio value, Unit<F> unit, UnitConverter converter) {
-        Checks.checkNotNull(value, "value");
-        Checks.checkNotNull(unit, "unit");
+    private Quantity(UnitValue<F> amount, UnitConverter converter) {
+        Checks.checkNotNull(amount, "amount");
         Checks.checkNotNull(converter, "converter");
-        this.value = value;
-        this.unit = unit;
+        this.amount = amount;
         this.converter = converter;
     }
 
+    public UnitValue<F> toValue() {
+        return amount;
+    }
+
     public Ratio value() {
-        return value;
+        return amount.value();
     }
 
     public Unit<F> unit() {
-        return unit;
+        return amount.unit();
     }
 
     public UnitConverter converter() {
@@ -50,7 +56,7 @@ public final class Quantity<F> {
      * chain that produced it went through an approximate rule.
      */
     public boolean isExact() {
-        return value.isExact();
+        return amount.isExact();
     }
 
     /**
@@ -60,75 +66,87 @@ public final class Quantity<F> {
      */
     public MaterialAmount toMaterialAmount(Namespace material) {
         Checks.checkNotNull(material, "material");
-        return converter.materialAmount(value, unit, material);
+        return converter.materialAmount(amount, material);
     }
 
     /**
-     * Converts to another unit of the same family.
+     * Converts to another unit of the same family (strictly intra-family).
      */
     public Quantity<F> to(Unit<F> target) {
         return to(target, null);
     }
 
     public Quantity<F> to(Unit<F> target, @Nullable Namespace material) {
-        return converter.convert(value, unit, target, material);
+        return converter.convert(amount.value(), amount.unit(), target, material);
     }
 
     /**
-     * Converts to a unit of another family; requires a bridge to exist.
+     * Converts to a unit of another family through registered cross-family bridges.
      */
     public <T> Quantity<T> toCross(Unit<T> target) {
         return toCross(target, null);
     }
 
     public <T> Quantity<T> toCross(Unit<T> target, @Nullable Namespace material) {
-        return converter.convert(value, unit, target, material);
+        return converter.convert(amount.value(), amount.unit(), target, material);
     }
 
     /**
      * Adds another quantity of the same family, auto-converting it to this quantity's unit.
      */
     public Quantity<F> add(Quantity<F> other) {
+        return add(other, null);
+    }
+
+    public Quantity<F> add(Quantity<F> other, @Nullable Namespace material) {
         Checks.checkNotNull(other, "other");
-        Quantity<F> converted = converter.convert(other.value, other.unit, unit);
-        return new Quantity<>(value.add(converted.value), unit, converter);
+        Quantity<F> converted = converter.convert(other.value(), other.unit(), unit(), material);
+        return new Quantity<>(UnitValue.of(value().add(converted.value()), unit()), converter);
     }
 
     public Quantity<F> subtract(Quantity<F> other) {
+        return subtract(other, null);
+    }
+
+    public Quantity<F> subtract(Quantity<F> other, @Nullable Namespace material) {
         Checks.checkNotNull(other, "other");
-        Quantity<F> converted = converter.convert(other.value, other.unit, unit);
-        return new Quantity<>(value.subtract(converted.value), unit, converter);
+        Quantity<F> converted = converter.convert(other.value(), other.unit(), unit(), material);
+        return new Quantity<>(UnitValue.of(value().subtract(converted.value()), unit()), converter);
     }
 
     public Quantity<F> multiply(Ratio factor) {
-        return new Quantity<>(value.multiply(factor), unit, converter);
+        return new Quantity<>(amount.multiply(factor), converter);
     }
 
     public Quantity<F> multiply(long factor) {
-        return new Quantity<>(value.multiply(factor), unit, converter);
+        return new Quantity<>(amount.multiply(factor), converter);
     }
 
     public Quantity<F> divide(Ratio divisor) {
-        return new Quantity<>(value.divide(divisor), unit, converter);
+        return new Quantity<>(amount.divide(divisor), converter);
     }
 
     public Quantity<F> divide(long divisor) {
-        return new Quantity<>(value.divide(divisor), unit, converter);
+        return new Quantity<>(amount.divide(divisor), converter);
     }
 
     /**
      * Returns the exact integral value, or throws if not integral.
      */
     public long toLongExact() {
-        return value.toLongExact();
+        return amount.toLongExact();
     }
 
     public long floor() {
-        return value.floor();
+        return amount.floor();
+    }
+
+    public BigInteger floorBig() {
+        return amount.floorBig();
     }
 
     public double toDouble() {
-        return value.toDouble();
+        return amount.toDouble();
     }
 
     /**
@@ -140,12 +158,7 @@ public final class Quantity<F> {
     }
 
     public DiscreteResult<F> toDiscrete(Unit<F> target, @Nullable Namespace material) {
-        Ratio converted = converter.convert(value, unit, target, material).value();
-        long amount = converted.floor();
-        Ratio remainderInTarget = converted.subtract(Ratio.of(amount));
-        Ratio remainderInSource = converter.convert(remainderInTarget, target, unit, material).value();
-        Quantity<F> remainder = new Quantity<>(remainderInSource, unit, converter);
-        return new DiscreteResult<>(amount, remainder, remainderInSource.isZero());
+        return converter.convertDiscrete(amount, target, material);
     }
 
     public String format() {
@@ -161,16 +174,16 @@ public final class Quantity<F> {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof Quantity<?> other)) return false;
-        return value.equals(other.value) && unit.equals(other.unit);
+        return amount.equals(other.amount);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(value, unit);
+        return Objects.hash(amount);
     }
 
     @Override
     public String toString() {
-        return value + " " + unit.id();
+        return amount.toString();
     }
 }

@@ -8,11 +8,21 @@ import org.jspecify.annotations.Nullable;
 /**
  * A declarative conversion rule, consumable in bulk via
  * {@link UnitConverter.Builder#rules(java.lang.Iterable)}.
- * Endpoints are wildcard-typed so mixed rule lists work; the builder re-validates
- * same/cross-family constraints at build time.
+ *
+ * <p>Exact rules ({@code ratio.isExact()}) are always bidirectional and participate in
+ * build-time conservation validation. Approximate/lossy rules ({@code !ratio.isExact()})
+ * are one-way by default unless {@code bidirectional} is explicitly enabled.
  */
 @NullMarked
-public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean fixed, @Nullable Namespace material) {
+public record UnitRule(
+    Unit<?> from,
+    Unit<?> to,
+    Ratio ratio,
+    Kind kind,
+    boolean fixed,
+    boolean bidirectional,
+    @Nullable Namespace material
+) {
 
     public enum Kind {
         /**
@@ -30,27 +40,27 @@ public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean
     }
 
     public static <F> UnitRule rule(Unit<F> from, Unit<F> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.rule, false, null);
+        return new UnitRule(from, to, ratio, Kind.rule, false, ratio.isExact(), null);
     }
 
     public static <F> UnitRule fixedRule(Unit<F> from, Unit<F> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.rule, true, null);
+        return new UnitRule(from, to, ratio, Kind.rule, true, ratio.isExact(), null);
     }
 
     public static <F> UnitRule matter(Unit<F> from, Unit<F> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.matter, false, null);
+        return new UnitRule(from, to, ratio, Kind.matter, false, ratio.isExact(), null);
     }
 
     public static <F> UnitRule matter(Namespace material, Unit<F> from, Unit<F> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.matter, false, material);
+        return new UnitRule(from, to, ratio, Kind.matter, false, ratio.isExact(), material);
     }
 
     public static <F, T> UnitRule bridge(Unit<F> from, Unit<T> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.bridge, false, null);
+        return new UnitRule(from, to, ratio, Kind.bridge, false, ratio.isExact(), null);
     }
 
     public static <F, T> UnitRule bridge(Namespace material, Unit<F> from, Unit<T> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.bridge, false, material);
+        return new UnitRule(from, to, ratio, Kind.bridge, false, ratio.isExact(), material);
     }
 
     /**
@@ -58,11 +68,27 @@ public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean
      * used by convention packs whose ratios must not mix silently.
      */
     public static <F, T> UnitRule fixedBridge(Unit<F> from, Unit<T> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.bridge, true, null);
+        return new UnitRule(from, to, ratio, Kind.bridge, true, ratio.isExact(), null);
     }
 
     public static <F, T> UnitRule fixedBridge(Namespace material, Unit<F> from, Unit<T> to, Ratio ratio) {
-        return new UnitRule(from, to, ratio, Kind.bridge, true, material);
+        return new UnitRule(from, to, ratio, Kind.bridge, true, ratio.isExact(), material);
+    }
+
+    /**
+     * A one-way lossy conversion rule within the same family.
+     */
+    public static <F> UnitRule lossy(Unit<F> from, Unit<F> to, Ratio ratio) {
+        Checks.checkArgument(!ratio.isExact(), "Lossy rule requires an approximate Ratio");
+        return new UnitRule(from, to, ratio, from.family().isMatter() ? Kind.matter : Kind.rule, false, false, null);
+    }
+
+    /**
+     * A one-way lossy bridge across families.
+     */
+    public static <F, T> UnitRule lossyBridge(Unit<F> from, Unit<T> to, Ratio ratio) {
+        Checks.checkArgument(!ratio.isExact(), "Lossy bridge requires an approximate Ratio");
+        return new UnitRule(from, to, ratio, Kind.bridge, false, false, null);
     }
 
     public UnitRule {
@@ -70,5 +96,9 @@ public record UnitRule(Unit<?> from, Unit<?> to, Ratio ratio, Kind kind, boolean
         Checks.checkNotNull(to, "to");
         Checks.checkNotNull(ratio, "ratio");
         Checks.checkNotNull(kind, "kind");
+        Checks.checkArgument(
+            !ratio.isExact() || bidirectional,
+            "Exact conversion rules must be bidirectional"
+        );
     }
 }

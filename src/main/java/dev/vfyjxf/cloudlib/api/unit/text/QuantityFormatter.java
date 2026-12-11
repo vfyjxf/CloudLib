@@ -5,6 +5,7 @@ import dev.vfyjxf.cloudlib.api.unit.Quantity;
 import dev.vfyjxf.cloudlib.api.unit.Ratio;
 import dev.vfyjxf.cloudlib.api.unit.Unit;
 import dev.vfyjxf.cloudlib.api.unit.UnitConverter;
+import dev.vfyjxf.cloudlib.api.unit.UnitValue;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.jspecify.annotations.NullMarked;
@@ -20,11 +21,15 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Renders quantities as human readable text. All output is exact unless
- * {@link #formatDecimal} is used explicitly.
+ * Renders quantities and pure {@link UnitValue}s as human-readable text.
+ * All output is exact unless {@link #formatDecimal} is used explicitly.
+ * Unit display names are rendered verbatim from {@link UnitNames} without
+ * automatic English plural suffixing.
  */
 @NullMarked
 public final class QuantityFormatter {
+
+    public static final String APPROX_PREFIX = "\u2248";
 
     private final UnitConverter converter;
     private final UnitNames names;
@@ -54,18 +59,23 @@ public final class QuantityFormatter {
     }
 
     /**
-     * {@code 20 ticks}, {@code 1 block}, {@code 1/9 block}; inexact values get a
-     * {@code ≈} prefix: {@code ≈20 ticks}.
+     * {@code 20 tick}, {@code 1 block}, {@code 1/9 block}; inexact values get an
+     * {@code ≈} prefix: {@code ≈20 tick}.
      */
     public String format(Quantity<?> quantity) {
         Checks.checkNotNull(quantity, "quantity");
-        Ratio value = quantity.value();
-        String name = names.name(quantity.unit());
+        return format(quantity.toValue());
+    }
+
+    public String format(UnitValue<?> amount) {
+        Checks.checkNotNull(amount, "amount");
+        Ratio value = amount.value();
+        String name = names.name(amount.unit());
         return withApproxMarker(value, renderBody(value, name));
     }
 
     /**
-     * Renders a material amount with its material-qualified name: {@code 2 iron ingots}.
+     * Renders a material amount with its material-qualified name: {@code 2 iron ingot}.
      */
     public String format(MaterialAmount amount) {
         Checks.checkNotNull(amount, "amount");
@@ -75,14 +85,12 @@ public final class QuantityFormatter {
     }
 
     private static String withApproxMarker(Ratio value, String body) {
-        return value.isExact() ? body : "≈" + body;
+        return value.isExact() ? body : APPROX_PREFIX + body;
     }
 
     private static String renderBody(Ratio value, String name) {
         if (value.isIntegral()) {
-            long amount = value.toLongExact();
-            String unitName = amount != 1 && !name.endsWith("s") ? name + "s" : name;
-            return amount + " " + unitName;
+            return value.numerator() + " " + name;
         }
         return value + " " + name;
     }
@@ -92,40 +100,64 @@ public final class QuantityFormatter {
      */
     public String formatDecimal(Quantity<?> quantity, int precision) {
         Checks.checkNotNull(quantity, "quantity");
+        return formatDecimal(quantity.toValue(), precision);
+    }
+
+    public String formatDecimal(UnitValue<?> amount, int precision) {
+        Checks.checkNotNull(amount, "amount");
         Checks.checkArgument(precision > 0, "precision must be positive: %s", precision);
-        Ratio value = quantity.value();
-        if (value.isIntegral()) return format(quantity);
-        String name = names.name(quantity.unit());
+        Ratio value = amount.value();
+        if (value.isIntegral()) return format(amount);
+        String name = names.name(amount.unit());
         BigDecimal decimal = new BigDecimal(value.numerator())
                 .divide(new BigDecimal(value.denominator()), new MathContext(precision, RoundingMode.HALF_UP));
-        return "≈" + decimal.stripTrailingZeros().toPlainString() + " " + name;
+        return APPROX_PREFIX + decimal.stripTrailingZeros().toPlainString() + " " + name;
     }
 
     /**
      * Exact greedy mixed-unit breakdown along a descending chain:
-     * {@code 5000 seconds} with {@code (hour, minute, second)} → {@code [1 hour, 23 minutes, 20 seconds]}.
+     * {@code 5000 second} with {@code (hour, minute, second)} -> {@code [1 hour, 23 minute, 20 second]}.
      * Zero-amount elements are skipped. The chain is compile-time checked to be same-family.
      */
     @SafeVarargs
     public final <F> List<Quantity<F>> decompose(Quantity<F> quantity, Unit<F>... chain) {
+        return decompose(quantity, null, chain);
+    }
+
+    @SafeVarargs
+    public final <F> List<Quantity<F>> decompose(
+        Quantity<F> quantity,
+        @Nullable Namespace material,
+        Unit<F>... chain
+    ) {
         Checks.checkNotNull(quantity, "quantity");
+        return decompose(quantity.toValue(), material, chain);
+    }
+
+    @SafeVarargs
+    public final <F> List<Quantity<F>> decompose(
+        UnitValue<F> amount,
+        @Nullable Namespace material,
+        Unit<F>... chain
+    ) {
+        Checks.checkNotNull(amount, "amount");
         Checks.checkNotNull(chain, "chain");
         Checks.checkArgument(chain.length > 0, "chain can't be empty");
         List<Quantity<F>> result = new ArrayList<>();
-        Ratio remaining = quantity.value();
-        Unit<F> remainingUnit = quantity.unit();
+        Ratio remaining = amount.value();
+        Unit<F> remainingUnit = amount.unit();
         for (int i = 0; i < chain.length; i++) {
             Unit<F> target = Checks.checkNotNull(chain[i], "chain element");
-            Ratio converted = converter.convert(remaining, remainingUnit, target).value();
+            Ratio converted = converter.convertValue(remaining, remainingUnit, target, material).value();
             if (i == chain.length - 1) {
                 if (!converted.isZero()) {
                     result.add(Quantity.of(converted, target, converter));
                 }
             } else {
-                long amount = converted.floor();
-                if (amount != 0) {
-                    result.add(Quantity.of(Ratio.of(amount), target, converter));
-                    Ratio used = converter.convert(Ratio.of(amount), target, remainingUnit).value();
+                long whole = converted.floor();
+                if (whole != 0) {
+                    result.add(Quantity.of(Ratio.of(whole), target, converter));
+                    Ratio used = converter.convertValue(Ratio.of(whole), target, remainingUnit, material).value();
                     remaining = remaining.subtract(used);
                 }
             }
@@ -141,20 +173,39 @@ public final class QuantityFormatter {
      */
     @SafeVarargs
     public final <F> String formatDecomposed(Quantity<F> quantity, Unit<F>... chain) {
-        return decompose(quantity, chain).stream()
+        return formatDecomposed(quantity, null, chain);
+    }
+
+    @SafeVarargs
+    public final <F> String formatDecomposed(
+        Quantity<F> quantity,
+        @Nullable Namespace material,
+        Unit<F>... chain
+    ) {
+        Checks.checkNotNull(quantity, "quantity");
+        return formatDecomposed(quantity.toValue(), material, chain);
+    }
+
+    @SafeVarargs
+    public final <F> String formatDecomposed(
+        UnitValue<F> amount,
+        @Nullable Namespace material,
+        Unit<F>... chain
+    ) {
+        return decompose(amount, material, chain).stream()
                 .map(element -> valueText(element.value()) + shortName(element.unit()))
                 .collect(Collectors.joining(" "));
     }
 
     /**
-     * The exact ratio between two units: {@code ratioText(ingot, block)} → {@code "1:9"}.
+     * The exact ratio between two units: {@code ratioText(ingot, block)} -> {@code "1:9"}.
      */
     public String ratioText(Unit<?> a, Unit<?> b) {
         return ratioText(a, b, null);
     }
 
     public String ratioText(Unit<?> a, Unit<?> b, @Nullable Namespace material) {
-        return converter.convert(Ratio.one, a, b, material).value().describe();
+        return converter.convertValue(Ratio.one, a, b, material).value().describe();
     }
 
     public String shortName(Unit<?> unit) {
@@ -165,7 +216,7 @@ public final class QuantityFormatter {
     }
 
     private static String valueText(Ratio value) {
-        if (value.isIntegral()) return Long.toString(value.toLongExact());
+        if (value.isIntegral()) return value.numerator().toString();
         return value.toString();
     }
 }
