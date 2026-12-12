@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Matches overlay entries against screens and manages overlay widget lifecycles.
@@ -65,6 +66,78 @@ public final class OverlayManager {
         WidgetGroup<Widget> group
     ) {
         return attachOverlays(screen, context, group, ignored -> true);
+    }
+
+    /**
+     * Evaluates matching overlay providers first and only invokes {@code groupSupplier} (creating and
+     * mounting a {@link dev.vfyjxf.cloudlib.api.ui.base.Scene}) when at least one overlay actually
+     * produces a widget for {@code screen}. Eliminates empty Scene allocations on unrelated screens.
+     */
+    public List<OverlayRuntime<?>> attachOverlaysLazily(
+        @Nullable Screen screen,
+        OverlayContext context,
+        Supplier<WidgetGroup<Widget>> groupSupplier,
+        Predicate<OverlayEntry<?>> filter
+    ) {
+        Objects.requireNonNull(groupSupplier, "groupSupplier");
+        Objects.requireNonNull(filter, "filter");
+        record PendingAttach(OverlayEntry<?> entry, Widget widget) {}
+        List<PendingAttach> pending = null;
+        for (OverlayEntry<?> entry : entries) {
+            if ((entry.scope() != OverlayScope.screen && entry.scope() != OverlayScope.global)
+                    || !filter.test(entry)) {
+                continue;
+            }
+            try {
+                Widget widget = entry.provider().create(context);
+                if (widget != null) {
+                    if (pending == null) {
+                        pending = new ArrayList<>(2);
+                    }
+                    pending.add(new PendingAttach(entry, widget));
+                }
+            } catch (Exception e) {
+                log.warn(
+                    "Failed to create overlay entry: id={}, scope={}, screen={}",
+                    entry.id(),
+                    entry.scope(),
+                    screen == null ? "null" : screen.getClass().getName(),
+                    e
+                );
+            }
+        }
+        if (pending == null || pending.isEmpty()) {
+            return List.of();
+        }
+        WidgetGroup<Widget> group = groupSupplier.get();
+        var attached = new ArrayList<OverlayRuntime<?>>(pending.size());
+        for (PendingAttach item : pending) {
+            OverlayRuntime<?> runtime = attachPending(item.entry(), item.widget(), context, group);
+            attached.add(runtime);
+            activeOverlays.add(runtime);
+        }
+        return List.copyOf(attached);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends Widget> OverlayRuntime<T> attachPending(
+        OverlayEntry<T> entry,
+        Widget rawWidget,
+        OverlayContext context,
+        WidgetGroup<Widget> group
+    ) {
+        T widget = (T) rawWidget;
+        group.addWidget(widget);
+        ScreenExclusionLease lease = null;
+        ScreenExclusionQuery exclusionQuery = entry.screenExclusionQuery();
+        if (exclusionQuery != null) {
+            Screen hostScreen = context.screen();
+            ScreenExclusionQuery scopedQuery = hostScreen != null
+                    ? exclusionQuery.toBuilder().screenFilter(s -> s == hostScreen && exclusionQuery.matches(s)).build()
+                    : exclusionQuery;
+            lease = ScreenRegionSensor.instance().acquire(scopedQuery);
+        }
+        return new OverlayRuntime<>(entry, widget, lease);
     }
 
     public List<OverlayRuntime<?>> attachOverlays(

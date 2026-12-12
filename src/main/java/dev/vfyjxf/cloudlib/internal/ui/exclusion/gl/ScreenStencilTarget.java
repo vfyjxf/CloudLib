@@ -36,6 +36,7 @@ final class ScreenStencilTarget implements AutoCloseable {
     private int gridTex;
 
     private int attachedColorTexId;
+    private int lastValidatedColorTexId;
     private boolean captureDepthAttached;
     private int fbWidth;
     private int fbHeight;
@@ -61,15 +62,18 @@ final class ScreenStencilTarget implements AutoCloseable {
             if (fbResized) {
                 recreateFramebufferSizedResources(fbW, fbH);
                 captureDepthAttached = false;
+                lastValidatedColorTexId = 0;
             }
             if (captureFbo == 0) {
                 captureFbo = GL30.glGenFramebuffers();
                 captureDepthAttached = false;
+                lastValidatedColorTexId = 0;
             }
             // Always attach the live color texture for the duration of this capture pass and detach
             // it when capture ends. Minecraft's RenderTarget#resize (e.g. on guiScale changes) deletes
             // and recreates colorTextureId while often reusing the same GL texture name; caching the
             // attachment across frames would leave captureFbo bound to the orphaned deleted texture.
+            boolean needsValidation = !captureDepthAttached || colorTexId != lastValidatedColorTexId;
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, captureFbo);
             GL30.glFramebufferTexture2D(
                 GL30.GL_FRAMEBUFFER,
@@ -88,18 +92,22 @@ final class ScreenStencilTarget implements AutoCloseable {
                 );
                 captureDepthAttached = true;
             }
-            int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                logger.warn("Screen stencil captureFbo incomplete: status=0x{}", Integer.toHexString(status));
-                GL30.glFramebufferTexture2D(
-                    GL30.GL_FRAMEBUFFER,
-                    GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D,
-                    0,
-                    0
-                );
-                attachedColorTexId = 0;
-                return false;
+            if (needsValidation) {
+                int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+                if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                    logger.warn("Screen stencil captureFbo incomplete: status=0x{}", Integer.toHexString(status));
+                    GL30.glFramebufferTexture2D(
+                        GL30.GL_FRAMEBUFFER,
+                        GL30.GL_COLOR_ATTACHMENT0,
+                        GL11.GL_TEXTURE_2D,
+                        0,
+                        0
+                    );
+                    attachedColorTexId = 0;
+                    lastValidatedColorTexId = 0;
+                    return false;
+                }
+                lastValidatedColorTexId = colorTexId;
             }
             attachedColorTexId = colorTexId;
             if (gridResized) {
@@ -138,6 +146,10 @@ final class ScreenStencilTarget implements AutoCloseable {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
         }
+    }
+
+    void invalidateColorValidation() {
+        lastValidatedColorTexId = 0;
     }
 
     int attachedColorTexId() {
@@ -343,6 +355,7 @@ final class ScreenStencilTarget implements AutoCloseable {
             emptyVao = 0;
         }
         attachedColorTexId = 0;
+        lastValidatedColorTexId = 0;
         captureDepthAttached = false;
         fbWidth = 0;
         fbHeight = 0;

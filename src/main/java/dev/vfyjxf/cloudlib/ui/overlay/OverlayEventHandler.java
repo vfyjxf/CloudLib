@@ -69,7 +69,7 @@ public final class OverlayEventHandler {
         Screen current = Minecraft.getInstance().screen;
         if (current != lastScreen) {
             handleScreenChange(current);
-        } else if (current != null && globalScene != null && sizeChanged(current)) {
+        } else if (current != null && (globalScene != null || scaledScene != null) && sizeChanged(current)) {
             refreshGlobal(current);
         }
     }
@@ -79,7 +79,7 @@ public final class OverlayEventHandler {
         Screen current = Minecraft.getInstance().screen;
         if (current != lastScreen) {
             handleScreenChange(current);
-        } else if (current != null && globalScene != null && sizeChanged(current)) {
+        } else if (current != null && (globalScene != null || scaledScene != null) && sizeChanged(current)) {
             refreshGlobal(current);
         }
         if (globalScene != null) {
@@ -102,24 +102,35 @@ public final class OverlayEventHandler {
 
     private void setupGlobal(Screen screen) {
         OverlayContext context = manager.createContext(screen);
+        Scene[] sceneRef = new Scene[1];
+        WidgetGroup<Widget>[] rootRef = new WidgetGroup[1];
+        var runtimes = manager.attachOverlaysLazily(
+            screen,
+            context,
+            () -> {
+                WidgetGroup<Widget> root = new WidgetGroup<>();
+                root.setFocusNode(new FocusScopeNode());
+                root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
 
-        WidgetGroup<Widget> root = new WidgetGroup<>();
-        root.setFocusNode(new FocusScopeNode());
-        root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
-
-        Scene scene = new Scene(root);
-        scene.setRespectExclusions(false);
-        scene.init();
-        scene.mount(SceneContext.create(SceneHost.of(screen)));
-        scene.setLayoutArea(screen.width, screen.height);
-        var runtimes = manager.attachOverlays(screen, context, root, entry -> entry.densityPolicy().followsVanilla());
-        scene.stabilize();
-        scene.layout();
-        root.applyLayout();
-
-        globalScene = scene;
-        globalRoot = root;
-        globalRuntimes = runtimes;
+                Scene scene = new Scene(root);
+                scene.setRespectExclusions(false);
+                scene.init();
+                scene.mount(SceneContext.create(SceneHost.of(screen)));
+                scene.setLayoutArea(screen.width, screen.height);
+                sceneRef[0] = scene;
+                rootRef[0] = root;
+                return root;
+            },
+            entry -> entry.densityPolicy().followsVanilla()
+        );
+        if (!runtimes.isEmpty() && sceneRef[0] != null && rootRef[0] != null) {
+            sceneRef[0].stabilize();
+            sceneRef[0].layout();
+            rootRef[0].applyLayout();
+            globalScene = sceneRef[0];
+            globalRoot = rootRef[0];
+            globalRuntimes = runtimes;
+        }
 
         setupScaledGlobal(screen);
         rememberSize(screen);
@@ -133,32 +144,42 @@ public final class OverlayEventHandler {
         UiViewportScale scale = UiViewportScale.resolveWindow(policy, screen.width, screen.height);
         OverlayContext scaledContext = manager.createContext(screen, scale);
 
-        WidgetGroup<Widget> root = new WidgetGroup<>();
-        root.setFocusNode(new FocusScopeNode());
-        root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
-
-        Scene scene = new Scene(root);
-        scene.setRespectExclusions(false);
-        scene.setDensityPolicy(policy);
-        scene.init();
-        scene.mount(SceneContext.create(new ScaledOverlayHost(screen, policy, scale)));
-        scene.setLayoutArea(scale.logicalWidth(), scale.logicalHeight());
+        Scene[] sceneRef = new Scene[1];
+        WidgetGroup<Widget>[] rootRef = new WidgetGroup[1];
         List<OverlayRuntime<?>> runtimes;
         try (var ignored = UiScaleScope.push(scale)) {
-            runtimes = manager.attachOverlays(screen, scaledContext, root, entry -> !entry.densityPolicy().followsVanilla());
+            runtimes = manager.attachOverlaysLazily(
+                screen,
+                scaledContext,
+                () -> {
+                    WidgetGroup<Widget> root = new WidgetGroup<>();
+                    root.setFocusNode(new FocusScopeNode());
+                    root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
+
+                    Scene scene = new Scene(root);
+                    scene.setRespectExclusions(false);
+                    scene.setDensityPolicy(policy);
+                    scene.init();
+                    scene.mount(SceneContext.create(new ScaledOverlayHost(screen, policy, scale)));
+                    scene.setLayoutArea(scale.logicalWidth(), scale.logicalHeight());
+                    sceneRef[0] = scene;
+                    rootRef[0] = root;
+                    return root;
+                },
+                entry -> !entry.densityPolicy().followsVanilla()
+            );
         }
-        if (runtimes.isEmpty()) {
-            scene.destroy();
+        if (runtimes.isEmpty() || sceneRef[0] == null || rootRef[0] == null) {
             return;
         }
-        scene.stabilize();
-        scene.layout();
-        root.applyLayout();
+        sceneRef[0].stabilize();
+        sceneRef[0].layout();
+        rootRef[0].applyLayout();
 
         scaledPolicy = policy;
         scaledViewport = scale;
-        scaledScene = scene;
-        scaledRoot = root;
+        scaledScene = sceneRef[0];
+        scaledRoot = rootRef[0];
         scaledRuntimes = runtimes;
     }
 
@@ -219,26 +240,25 @@ public final class OverlayEventHandler {
     }
 
     private void refreshGlobal(Screen screen) {
-        if (globalScene == null || globalRoot == null) {
-            return;
+        if (globalScene != null && globalRoot != null) {
+            var root = globalScene.root();
+            root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
+            globalScene.setLayoutArea(screen.width, screen.height);
+            globalScene.stabilize();
+            globalScene.layout();
+            root.applyLayout();
+            OverlayContext context = manager.createContext(screen);
+            globalRuntimes = manager.refreshOverlays(
+                screen,
+                context,
+                globalRoot,
+                globalRuntimes,
+                entry -> entry.densityPolicy().followsVanilla()
+            );
+            globalScene.stabilize();
+            globalScene.layout();
+            root.applyLayout();
         }
-        var root = globalScene.root();
-        root.useStyle(UIStyle.of(sizeOf(TaffyDimension.percent(1f))));
-        globalScene.setLayoutArea(screen.width, screen.height);
-        globalScene.stabilize();
-        globalScene.layout();
-        root.applyLayout();
-        OverlayContext context = manager.createContext(screen);
-        globalRuntimes = manager.refreshOverlays(
-            screen,
-            context,
-            globalRoot,
-            globalRuntimes,
-            entry -> entry.densityPolicy().followsVanilla()
-        );
-        globalScene.stabilize();
-        globalScene.layout();
-        root.applyLayout();
 
         UiDensityPolicy livePolicy = findIndependentOverlayPolicy();
         if (livePolicy == null) {
@@ -285,22 +305,26 @@ public final class OverlayEventHandler {
 
     @SubscribeEvent
     private void onScreenRender(ScreenEvent.Render.Post event) {
-        if (globalScene == null || event.getScreen() != lastScreen) {
+        if (event.getScreen() != lastScreen || (globalScene == null && scaledScene == null)) {
             return;
         }
-        var root = globalScene.root();
         if (event.getScreen().width != lastWidth || event.getScreen().height != lastHeight) {
-            globalScene.setLayoutArea(event.getScreen().width, event.getScreen().height);
+            if (globalScene != null) {
+                globalScene.setLayoutArea(event.getScreen().width, event.getScreen().height);
+            }
             rememberSize(event.getScreen());
         }
-        globalScene.stabilize();
-        globalScene.layout();
-        root.applyLayout();
-        globalScene.mouseMoved(event.getMouseX(), event.getMouseY());
         GuiGraphics graphics = event.getGuiGraphics();
         StencilCaptureBridge.pause(graphics);
         try {
-            globalScene.render(graphics, event.getMouseX(), event.getMouseY(), event.getPartialTick());
+            if (globalScene != null) {
+                var root = globalScene.root();
+                globalScene.stabilize();
+                globalScene.layout();
+                root.applyLayout();
+                globalScene.mouseMoved(event.getMouseX(), event.getMouseY());
+                globalScene.render(graphics, event.getMouseX(), event.getMouseY(), event.getPartialTick());
+            }
             if (scaledScene != null && scaledPolicy != null) {
                 renderScaledScene(event.getScreen(), graphics, event.getMouseX(), event.getMouseY(), event.getPartialTick());
             }

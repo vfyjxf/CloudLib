@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Immutable snapshot of screen regions occupied by other UIs in vanilla GUI-scaled coordinates
@@ -28,8 +29,9 @@ public final class ScreenOccupancySnapshot {
     private final int cellSize;
     private final int baselineLevel;
     private final OccupancyBitmap bitmap;
-    private final List<Rect> rects;
-    private final List<Rect2i> rect2is;
+    private final @Nullable Supplier<List<Rect>> rectsSupplier;
+    private volatile @Nullable List<Rect> rects;
+    private volatile @Nullable List<Rect2i> rect2is;
     private final @Nullable Rect regionOfInterest;
 
     public ScreenOccupancySnapshot(
@@ -50,8 +52,33 @@ public final class ScreenOccupancySnapshot {
         this.cellSize = Math.max(1, cellSize);
         this.baselineLevel = Math.max(0, baselineLevel);
         this.bitmap = Objects.requireNonNull(bitmap, "bitmap");
+        this.rectsSupplier = null;
         this.rects = List.copyOf(rects);
-        this.rect2is = toRect2is(this.rects);
+        this.rect2is = null;
+        this.regionOfInterest = regionOfInterest;
+    }
+
+    public ScreenOccupancySnapshot(
+        long version,
+        Source source,
+        int screenWidth,
+        int screenHeight,
+        int cellSize,
+        int baselineLevel,
+        OccupancyBitmap bitmap,
+        Supplier<List<Rect>> rectsSupplier,
+        @Nullable Rect regionOfInterest
+    ) {
+        this.version = version;
+        this.source = Objects.requireNonNull(source, "source");
+        this.screenWidth = Math.max(1, screenWidth);
+        this.screenHeight = Math.max(1, screenHeight);
+        this.cellSize = Math.max(1, cellSize);
+        this.baselineLevel = Math.max(0, baselineLevel);
+        this.bitmap = Objects.requireNonNull(bitmap, "bitmap");
+        this.rectsSupplier = Objects.requireNonNull(rectsSupplier, "rectsSupplier");
+        this.rects = null;
+        this.rect2is = null;
         this.regionOfInterest = regionOfInterest;
     }
 
@@ -85,7 +112,7 @@ public final class ScreenOccupancySnapshot {
     }
 
     public boolean isEmpty() {
-        return rects.isEmpty();
+        return rects().isEmpty();
     }
 
     public int screenWidth() {
@@ -117,14 +144,27 @@ public final class ScreenOccupancySnapshot {
      * Occupied rectangles in vanilla {@code mcGuiPx} coordinates.
      */
     public List<Rect> rects() {
-        return rects;
+        List<Rect> cached = rects;
+        if (cached != null) {
+            return cached;
+        }
+        Supplier<List<Rect>> supplier = rectsSupplier;
+        List<Rect> resolved = supplier == null ? List.of() : List.copyOf(supplier.get());
+        rects = resolved;
+        return resolved;
     }
 
     /**
      * Occupied rectangles as Minecraft {@link Rect2i} instances in vanilla {@code mcGuiPx} coordinates.
      */
     public List<Rect2i> rect2is() {
-        return rect2is;
+        List<Rect2i> cached = rect2is;
+        if (cached != null) {
+            return cached;
+        }
+        List<Rect2i> resolved = toRect2is(rects());
+        rect2is = resolved;
+        return resolved;
     }
 
     public @Nullable Rect regionOfInterest() {
@@ -136,11 +176,12 @@ public final class ScreenOccupancySnapshot {
      */
     public List<Rect> rectsInScale(UiViewportScale scale) {
         Objects.requireNonNull(scale, "scale");
-        if (rects.isEmpty() || scale.isIdentity()) {
-            return rects;
+        List<Rect> current = rects();
+        if (current.isEmpty() || scale.isIdentity()) {
+            return current;
         }
-        List<Rect> converted = new ArrayList<>(rects.size());
-        for (Rect rect : rects) {
+        List<Rect> converted = new ArrayList<>(current.size());
+        for (Rect rect : current) {
             Rect2i logical = ScreenBoundsResolver.toLogical(
                 new Rect2i(rect.x(), rect.y(), rect.width(), rect.height()),
                 scale
@@ -155,11 +196,12 @@ public final class ScreenOccupancySnapshot {
      */
     public List<Rect2i> rect2isInScale(UiViewportScale scale) {
         Objects.requireNonNull(scale, "scale");
-        if (rect2is.isEmpty() || scale.isIdentity()) {
-            return rect2is;
+        List<Rect2i> current = rect2is();
+        if (current.isEmpty() || scale.isIdentity()) {
+            return current;
         }
-        List<Rect2i> converted = new ArrayList<>(rect2is.size());
-        for (Rect2i rect : rect2is) {
+        List<Rect2i> converted = new ArrayList<>(current.size());
+        for (Rect2i rect : current) {
             converted.add(ScreenBoundsResolver.toLogical(rect, scale));
         }
         return List.copyOf(converted);
@@ -169,11 +211,12 @@ public final class ScreenOccupancySnapshot {
      * Returns a derived snapshot whose rectangles are clipped to {@code roi} in {@code mcGuiPx}.
      */
     public ScreenOccupancySnapshot cropped(@Nullable Rect roi) {
-        if (roi == null || rects.isEmpty()) {
+        List<Rect> current = rects();
+        if (roi == null || current.isEmpty()) {
             return this;
         }
-        List<Rect> clipped = new ArrayList<>(rects.size());
-        for (Rect rect : rects) {
+        List<Rect> clipped = new ArrayList<>(current.size());
+        for (Rect rect : current) {
             Rect inter = rect.intersection(roi);
             if (inter.width() > 0 && inter.height() > 0) {
                 clipped.add(inter);
@@ -197,11 +240,12 @@ public final class ScreenOccupancySnapshot {
      * leftover strips), useful as defense-in-depth self-subtraction for a consumer widget.
      */
     public List<Rect> without(@Nullable Rect excludedRect) {
-        if (excludedRect == null || excludedRect.width() <= 0 || excludedRect.height() <= 0 || rects.isEmpty()) {
-            return rects;
+        List<Rect> current = rects();
+        if (excludedRect == null || excludedRect.width() <= 0 || excludedRect.height() <= 0 || current.isEmpty()) {
+            return current;
         }
-        List<Rect> result = new ArrayList<>(rects.size());
-        for (Rect rect : rects) {
+        List<Rect> result = new ArrayList<>(current.size());
+        for (Rect rect : current) {
             if (!rect.intersects(excludedRect)) {
                 result.add(rect);
                 continue;

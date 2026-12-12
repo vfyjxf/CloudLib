@@ -72,4 +72,35 @@ class SweepLineRectDecomposerTest {
         assertEquals(List.of(new Rect(0, 0, 50, 30)), rects);
         assertTrue(rects.get(0).right() <= 50 && rects.get(0).bottom() <= 30);
     }
+
+    @Test
+    void decomposesDenseFragmentedJeiLikeScreenRapidlyWithinBudget() {
+        // Simulate a 1080p GUI scale 2 screen (960x540) at cellSize=2 with 200+ jagged JEI item icons
+        // that previously produced ~1,500+ strips and stalled the render thread in O(N^3) merging.
+        OccupancyBitmap bitmap = new OccupancyBitmap(960, 540, 2);
+        // Center crafting container
+        bitmap.mark(new Rect(392, 187, 176, 166));
+        // 12x16 grid of jagged diamond-shaped 16x16 JEI icons on the right side
+        for (int row = 0; row < 16; row++) {
+            int baseY = 20 + row * 24;
+            for (int col = 0; col < 12; col++) {
+                int baseX = 680 + col * 22;
+                for (int dy = 0; dy < 8; dy++) {
+                    int inset = Math.abs(dy - 3);
+                    bitmap.mark(new Rect(baseX + inset * 2, baseY + dy * 2, 16 - inset * 4, 2));
+                }
+            }
+        }
+
+        // Warm up JIT once so timing measures algorithm cost rather than cold classloading/compilation.
+        SweepLineRectDecomposer.decompose(bitmap, 960, 540, 2, 32);
+
+        long startNs = System.nanoTime();
+        List<Rect> rects = SweepLineRectDecomposer.decompose(bitmap, 960, 540, 2, 32);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+
+        assertFalse(rects.isEmpty());
+        assertTrue(rects.size() <= 32, "must honor maxRects budget, got " + rects.size());
+        assertTrue(elapsedMs < 100L, "dense decomposition must finish in milliseconds, took " + elapsedMs + "ms");
+    }
 }

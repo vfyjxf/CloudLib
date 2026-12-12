@@ -53,10 +53,12 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
     private static final Logger logger = LoggerFactory.getLogger("CloudLib Screen Region Sensor");
     private static final ScreenRegionSensorImpl singleton = new ScreenRegionSensorImpl();
 
-    /** Burst frames captured immediately after screen change, resize, or user interaction. */
-    private static final int interactionBurstFrames = 3;
+    /** Burst frames captured immediately after screen change, resize, or explicit invalidation. */
+    private static final int interactionBurstFrames = 1;
+    /** Minimum interval between user-input triggered reactive captures to prevent typing/click storms. */
+    private static final long inputPulseCooldownNanos = 120_000_000L;
     /** Idle heartbeat interval in frames for {@link CaptureCadence#reactive}. */
-    private static final int reactiveHeartbeatInterval = 8;
+    private static final int reactiveHeartbeatInterval = 45;
     /** Reclaim offscreen GL targets after 60 seconds with no active leases. */
     private static final long idleReclaimNanos = 60_000_000_000L;
 
@@ -78,6 +80,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
     private int burstRemaining;
     private int framesSinceLastCapture;
     private long lastActiveNanos;
+    private long lastInputPulseNanos;
 
     // Per-frame GL capture state (render thread only)
     private int drawDepth;
@@ -224,7 +227,11 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
 
     private void pulseReactiveBurst(@Nullable Screen screen) {
         if (screen != null && screen == trackedScreen && registry.hasActiveLeaseFor(screen)) {
-            burstRemaining = Math.max(burstRemaining, interactionBurstFrames);
+            long now = System.nanoTime();
+            if ((now - lastInputPulseNanos) >= inputPulseCooldownNanos) {
+                lastInputPulseNanos = now;
+                burstRemaining = Math.max(burstRemaining, interactionBurstFrames);
+            }
         }
     }
 
@@ -462,6 +469,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
         }
         if (isMain || matchesAttached) {
             target.detachColorAttachment();
+            target.invalidateColorValidation();
         }
     }
 
@@ -789,20 +797,16 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
                         prev.cellSize(),
                         decoded.baselineLevel(),
                         prev.bitmap(),
-                        prev.rects(),
+                        prev::rects,
                         prev.regionOfInterest()
                     );
                 }
                 return;
             }
 
-            List<Rect> rects = SweepLineRectDecomposer.decompose(
-                stable.stabilizedBitmap(),
-                screenW,
-                screenH,
-                config.minComponentCells(),
-                config.maxRects()
-            );
+            OccupancyBitmap stableBitmap = stable.stabilizedBitmap();
+            int minCompCells = config.minComponentCells();
+            int maxRects = config.maxRects();
             long nextVersion = latestSnapshot == null
                     ? Math.max(1L, stable.version())
                     : Math.max(latestSnapshot.version() + 1L, stable.version());
@@ -813,8 +817,8 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
                 screenH,
                 cellSize,
                 decoded.baselineLevel(),
-                stable.stabilizedBitmap(),
-                rects,
+                stableBitmap,
+                () -> SweepLineRectDecomposer.decompose(stableBitmap, screenW, screenH, minCompCells, maxRects),
                 null
             );
             latestSnapshot = snapshot;

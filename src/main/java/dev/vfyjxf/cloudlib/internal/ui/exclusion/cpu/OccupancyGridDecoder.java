@@ -14,6 +14,7 @@ public final class OccupancyGridDecoder {
 
     /** Threshold for normalized 0..255 boolean channel output from the max-reduction shader. */
     private static final int channelThreshold = 128;
+    private static final ThreadLocal<byte[]> scratchRgba = ThreadLocal.withInitial(() -> new byte[0]);
 
     private OccupancyGridDecoder() {}
 
@@ -40,19 +41,26 @@ public final class OccupancyGridDecoder {
             throw new IllegalArgumentException("grid dimensions must be positive: " + gridW + "x" + gridH);
         }
         int totalCells = gridW * gridH;
-        if (rgbaBytes.remaining() < totalCells * 4) {
+        int totalBytes = totalCells * 4;
+        if (rgbaBytes.remaining() < totalBytes) {
             throw new IllegalArgumentException(
-                "RGBA buffer too small: need " + (totalCells * 4) + ", got " + rgbaBytes.remaining()
+                "RGBA buffer too small: need " + totalBytes + ", got " + rgbaBytes.remaining()
             );
         }
 
-        int basePos = rgbaBytes.position();
+        // Bulk-copy direct PBO bytes into a reusable heap array once to avoid per-byte JNI overhead.
+        byte[] bytes = scratchRgba.get();
+        if (bytes.length < totalBytes) {
+            bytes = new byte[totalBytes];
+            scratchRgba.set(bytes);
+        }
+        rgbaBytes.duplicate().get(bytes, 0, totalBytes);
+
         int fullyCoveredAt1 = 0;
         boolean anyCellEmptyAt2 = false;
-        for (int i = 0; i < totalCells; i++) {
-            int offset = basePos + i * 4;
-            int g = rgbaBytes.get(offset + 1) & 0xFF;
-            int b = rgbaBytes.get(offset + 2) & 0xFF;
+        for (int offset = 0; offset < totalBytes; offset += 4) {
+            int g = bytes[offset + 1] & 0xFF;
+            int b = bytes[offset + 2] & 0xFF;
             if (b >= channelThreshold) {
                 fullyCoveredAt1++;
             }
@@ -60,10 +68,10 @@ public final class OccupancyGridDecoder {
                 anyCellEmptyAt2 = true;
             }
         }
-        boolean cornersCoveredAt1 = isChannelSet(rgbaBytes, basePos, gridW, 0, 0, 2)
-                && isChannelSet(rgbaBytes, basePos, gridW, gridW - 1, 0, 2)
-                && isChannelSet(rgbaBytes, basePos, gridW, 0, gridH - 1, 2)
-                && isChannelSet(rgbaBytes, basePos, gridW, gridW - 1, gridH - 1, 2);
+        boolean cornersCoveredAt1 = isChannelSet(bytes, gridW, 0, 0, 2)
+                && isChannelSet(bytes, gridW, gridW - 1, 0, 2)
+                && isChannelSet(bytes, gridW, 0, gridH - 1, 2)
+                && isChannelSet(bytes, gridW, gridW - 1, gridH - 1, 2);
 
         // If all four corners and >= 98% of cells have every pixel >= 1 AND free space exists at
         // level 2, an un-gated fullscreen dimmer wrote stencil=1 everywhere: lift baseline to 1.
@@ -79,10 +87,9 @@ public final class OccupancyGridDecoder {
         int occupied = 0;
 
         for (int cy = 0; cy < maxCy; cy++) {
-            int rowStart = basePos + cy * gridW * 4;
+            int rowStart = cy * gridW * 4 + channelOffset;
             for (int cx = 0; cx < maxCx; cx++) {
-                int val = rgbaBytes.get(rowStart + cx * 4 + channelOffset) & 0xFF;
-                if (val >= channelThreshold) {
+                if ((bytes[rowStart + cx * 4] & 0xFF) >= channelThreshold) {
                     bitmap.setCell(cx, cy, true);
                     occupied++;
                 }
@@ -91,9 +98,9 @@ public final class OccupancyGridDecoder {
         return new DecodedGrid(bitmap, baseline, occupied);
     }
 
-    private static boolean isChannelSet(ByteBuffer buf, int basePos, int gridW, int cx, int cy, int channelOffset) {
-        int offset = basePos + (cy * gridW + cx) * 4 + channelOffset;
-        return (buf.get(offset) & 0xFF) >= channelThreshold;
+    private static boolean isChannelSet(byte[] bytes, int gridW, int cx, int cy, int channelOffset) {
+        int offset = (cy * gridW + cx) * 4 + channelOffset;
+        return (bytes[offset] & 0xFF) >= channelThreshold;
     }
 
     /**

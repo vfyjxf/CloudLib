@@ -59,8 +59,14 @@ public final class OccupancyStabilizer {
             cellSize = nextCellSize;
             this.screenWidth = Math.max(1, screenWidth);
             this.screenHeight = Math.max(1, screenHeight);
-            holdFrames = new int[cols * rows];
-            stable = new boolean[cols * rows];
+            int total = cols * rows;
+            if (holdFrames.length != total) {
+                holdFrames = new int[total];
+                stable = new boolean[total];
+            } else {
+                Arrays.fill(holdFrames, 0);
+                Arrays.fill(stable, false);
+            }
             initialized = true;
         }
 
