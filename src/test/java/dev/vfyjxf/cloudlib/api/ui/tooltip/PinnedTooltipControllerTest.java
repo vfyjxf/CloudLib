@@ -19,7 +19,8 @@ class PinnedTooltipControllerTest {
         int lastClickButton = -1;
         boolean hovered;
         boolean dismissOnClick;
-        @Nullable Tooltip nested;
+        @Nullable
+        Tooltip nested;
 
         @Override
         public int getHeight() {
@@ -74,7 +75,7 @@ class PinnedTooltipControllerTest {
         assertTrue(tooltip.hasInteractiveContent());
 
         PinnedTooltipController controller = new PinnedTooltipController();
-        controller.pinHeadless(tooltip, List.of(interactive), 50, 50, 100, new int[] {40}, null);
+        controller.pinHeadless(tooltip, List.of(interactive), 50, 50, 100, new int[]{40}, null);
         assertTrue(controller.isPinned());
 
         // Move inside bounds without Shift held -> stays pinned and activates hover + nested tooltip
@@ -100,7 +101,7 @@ class PinnedTooltipControllerTest {
         Tooltip tooltip = Tooltip.create().add(interactive);
 
         PinnedTooltipController controller = new PinnedTooltipController();
-        controller.pinHeadless(tooltip, List.of(interactive), 20, 20, 100, new int[] {40}, null);
+        controller.pinHeadless(tooltip, List.of(interactive), 20, 20, 100, new int[]{40}, null);
 
         assertTrue(controller.handleMouseClicked(40, 35, 0));
         assertEquals(1, interactive.clickCount);
@@ -109,7 +110,7 @@ class PinnedTooltipControllerTest {
 
         // Pin again and click outside bounds -> dismisses without invoking component click
         interactive.dismissOnClick = false;
-        controller.pinHeadless(tooltip, List.of(interactive), 20, 20, 100, new int[] {40}, null);
+        controller.pinHeadless(tooltip, List.of(interactive), 20, 20, 100, new int[]{40}, null);
         assertTrue(controller.handleMouseClicked(200, 200, 0));
         assertEquals(1, interactive.clickCount);
         assertFalse(controller.isPinned());

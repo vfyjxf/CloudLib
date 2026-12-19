@@ -234,7 +234,8 @@ public final class PinnedTooltipController {
     private void updateComponentHover(double mouseX, double mouseY) {
         int idx = findComponentIndex(mouseY);
         if (idx != activeHoverIndex) {
-            if (activeHoverIndex >= 0 && activeHoverIndex < components.size()
+            if (activeHoverIndex >= 0
+                    && activeHoverIndex < components.size()
                     && components.get(activeHoverIndex) instanceof InteractiveTooltipComponent prev) {
                 prev.onHoverExit();
             }
@@ -251,7 +252,8 @@ public final class PinnedTooltipController {
     }
 
     private void clearHoverState() {
-        if (activeHoverIndex >= 0 && activeHoverIndex < components.size()
+        if (activeHoverIndex >= 0
+                && activeHoverIndex < components.size()
                 && components.get(activeHoverIndex) instanceof InteractiveTooltipComponent prev) {
             prev.onHoverExit();
         }

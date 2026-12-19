@@ -63,6 +63,7 @@ public final class SceneCanvas {
     private boolean forwardedLayered = false;
     private boolean forwardedClipApplied = false;
     private boolean graphicsBufferDirty = false;
+    private boolean depthBufferDirty = true;
 
     // Render transform stack (render-only effects)
     private final Deque<Matrix4f> transformStack = new ArrayDeque<>();
@@ -302,18 +303,45 @@ public final class SceneCanvas {
                 return;
             }
             Matrix4f transform = currentTransform;
-            transform.transform(batchTransformTemp.set(x, y + height, 0, 1));
-            float blX = batchTransformTemp.x;
-            float blY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x + width, y + height, 0, 1));
-            float brX = batchTransformTemp.x;
-            float brY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x + width, y, 0, 1));
-            float trX = batchTransformTemp.x;
-            float trY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x, y, 0, 1));
-            float tlX = batchTransformTemp.x;
-            float tlY = batchTransformTemp.y;
+            float blX;
+            float blY;
+            float brX;
+            float brY;
+            float trX;
+            float trY;
+            float tlX;
+            float tlY;
+            if (isPure2dScaleTranslate(transform)) {
+                float sx = transform.m00();
+                float sy = transform.m11();
+                float tx = transform.m30();
+                float ty = transform.m31();
+                float x0 = x * sx + tx;
+                float x1 = (x + width) * sx + tx;
+                float y0 = y * sy + ty;
+                float y1 = (y + height) * sy + ty;
+                blX = x0;
+                blY = y1;
+                brX = x1;
+                brY = y1;
+                trX = x1;
+                trY = y0;
+                tlX = x0;
+                tlY = y0;
+            } else {
+                transform.transform(batchTransformTemp.set(x, y + height, 0, 1));
+                blX = batchTransformTemp.x;
+                blY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x + width, y + height, 0, 1));
+                brX = batchTransformTemp.x;
+                brY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x + width, y, 0, 1));
+                trX = batchTransformTemp.x;
+                trY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x, y, 0, 1));
+                tlX = batchTransformTemp.x;
+                tlY = batchTransformTemp.y;
+            }
             if (quadOutsideClip(blX, blY, brX, brY, trX, trY, tlX, tlY)) {
                 return;
             }
@@ -326,24 +354,55 @@ public final class SceneCanvas {
                 return;
             }
             Matrix4f transform = currentTransform;
-            transform.transform(batchTransformTemp.set(x, y + height, 0, 1));
-            float blX = batchTransformTemp.x;
-            float blY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x + width, y + height, 0, 1));
-            float brX = batchTransformTemp.x;
-            float brY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x + width, y, 0, 1));
-            float trX = batchTransformTemp.x;
-            float trY = batchTransformTemp.y;
-            transform.transform(batchTransformTemp.set(x, y, 0, 1));
-            float tlX = batchTransformTemp.x;
-            float tlY = batchTransformTemp.y;
+            float blX;
+            float blY;
+            float brX;
+            float brY;
+            float trX;
+            float trY;
+            float tlX;
+            float tlY;
+            if (isPure2dScaleTranslate(transform)) {
+                float sx = transform.m00();
+                float sy = transform.m11();
+                float tx = transform.m30();
+                float ty = transform.m31();
+                float x0 = x * sx + tx;
+                float x1 = (x + width) * sx + tx;
+                float y0 = y * sy + ty;
+                float y1 = (y + height) * sy + ty;
+                blX = x0;
+                blY = y1;
+                brX = x1;
+                brY = y1;
+                trX = x1;
+                trY = y0;
+                tlX = x0;
+                tlY = y0;
+            } else {
+                transform.transform(batchTransformTemp.set(x, y + height, 0, 1));
+                blX = batchTransformTemp.x;
+                blY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x + width, y + height, 0, 1));
+                brX = batchTransformTemp.x;
+                brY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x + width, y, 0, 1));
+                trX = batchTransformTemp.x;
+                trY = batchTransformTemp.y;
+                transform.transform(batchTransformTemp.set(x, y, 0, 1));
+                tlX = batchTransformTemp.x;
+                tlY = batchTransformTemp.y;
+            }
             if (quadOutsideClip(blX, blY, brX, brY, trX, trY, tlX, tlY)) {
                 return;
             }
             batchState.addColored(blX, blY, brX, brY, trX, trY, tlX, tlY, color);
         }
     };
+
+    private static boolean isPure2dScaleTranslate(Matrix4f m) {
+        return m.m01() == 0f && m.m10() == 0f && m.m02() == 0f && m.m12() == 0f && m.m20() == 0f && m.m21() == 0f && m.m33() == 1f;
+    }
 
     private boolean quadOutsideClip(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
         Rect clip = clipStack.current();
@@ -400,7 +459,10 @@ public final class SceneCanvas {
         // passes that follow — they would x-ray straight through the level.
         boolean prevDepthTest = GL11.glGetBoolean(GL11.GL_DEPTH_TEST);
         if (!preserveDepth) {
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            if (depthBufferDirty) {
+                RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+                depthBufferDirty = false;
+            }
             RenderSystem.disableDepthTest();
         } else {
             RenderSystem.enableDepthTest();
@@ -756,21 +818,62 @@ public final class SceneCanvas {
         int colorBL,
         int colorBR
     ) {
+        if (width <= 0 || height <= 0) {
+            return this;
+        }
         flushForwardedDraw();
-        // Transform corners: bottom-left, bottom-right, top-right, top-left
-        float[] bl = transformPointLocal(x, y + height);
-        float[] br = transformPointLocal(x + width, y + height);
-        float[] tr = transformPointLocal(x + width, y);
-        float[] tl = transformPointLocal(x, y);
+        Matrix4f transform = currentTransform;
+        float blX;
+        float blY;
+        float brX;
+        float brY;
+        float trX;
+        float trY;
+        float tlX;
+        float tlY;
+        if (isPure2dScaleTranslate(transform)) {
+            float sx = transform.m00();
+            float sy = transform.m11();
+            float tx = transform.m30();
+            float ty = transform.m31();
+            float x0 = x * sx + tx;
+            float x1 = (x + width) * sx + tx;
+            float y0 = y * sy + ty;
+            float y1 = (y + height) * sy + ty;
+            blX = x0;
+            blY = y1;
+            brX = x1;
+            brY = y1;
+            trX = x1;
+            trY = y0;
+            tlX = x0;
+            tlY = y0;
+        } else {
+            transform.transform(batchTransformTemp.set(x, y + height, 0, 1));
+            blX = batchTransformTemp.x;
+            blY = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x + width, y + height, 0, 1));
+            brX = batchTransformTemp.x;
+            brY = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x + width, y, 0, 1));
+            trX = batchTransformTemp.x;
+            trY = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x, y, 0, 1));
+            tlX = batchTransformTemp.x;
+            tlY = batchTransformTemp.y;
+        }
+        if (quadOutsideClip(blX, blY, brX, brY, trX, trY, tlX, tlY)) {
+            return this;
+        }
         batchState.addColoredGradient(
-            bl[0],
-            bl[1],
-            br[0],
-            br[1],
-            tr[0],
-            tr[1],
-            tl[0],
-            tl[1],
+            blX,
+            blY,
+            brX,
+            brY,
+            trX,
+            trY,
+            tlX,
+            tlY,
             tint(colorBL),
             tint(colorBR),
             tint(colorTR),
@@ -819,14 +922,49 @@ public final class SceneCanvas {
         float dy = y2 - y1;
         float len = (float) Math.sqrt(dx * dx + dy * dy);
         if (len < 1e-6f) return this;
+        flushForwardedDraw();
         float nx = -dy / len * thickness * 0.5f;
         float ny = dx / len * thickness * 0.5f;
-        // Transform the four line-quad corners and add as a colored quad
-        float[] v0 = transformPointLocal(x1 + nx, y1 + ny);
-        float[] v1 = transformPointLocal(x2 + nx, y2 + ny);
-        float[] v2 = transformPointLocal(x2 - nx, y2 - ny);
-        float[] v3 = transformPointLocal(x1 - nx, y1 - ny);
-        batchState.addColored(v0[0], v0[1], v1[0], v1[1], v2[0], v2[1], v3[0], v3[1], tint(color));
+        Matrix4f transform = currentTransform;
+        float v0x;
+        float v0y;
+        float v1x;
+        float v1y;
+        float v2x;
+        float v2y;
+        float v3x;
+        float v3y;
+        if (isPure2dScaleTranslate(transform)) {
+            float sx = transform.m00();
+            float sy = transform.m11();
+            float tx = transform.m30();
+            float ty = transform.m31();
+            v0x = (x1 + nx) * sx + tx;
+            v0y = (y1 + ny) * sy + ty;
+            v1x = (x2 + nx) * sx + tx;
+            v1y = (y2 + ny) * sy + ty;
+            v2x = (x2 - nx) * sx + tx;
+            v2y = (y2 - ny) * sy + ty;
+            v3x = (x1 - nx) * sx + tx;
+            v3y = (y1 - ny) * sy + ty;
+        } else {
+            transform.transform(batchTransformTemp.set(x1 + nx, y1 + ny, 0, 1));
+            v0x = batchTransformTemp.x;
+            v0y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x2 + nx, y2 + ny, 0, 1));
+            v1x = batchTransformTemp.x;
+            v1y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x2 - nx, y2 - ny, 0, 1));
+            v2x = batchTransformTemp.x;
+            v2y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x1 - nx, y1 - ny, 0, 1));
+            v3x = batchTransformTemp.x;
+            v3y = batchTransformTemp.y;
+        }
+        if (quadOutsideClip(v0x, v0y, v1x, v1y, v2x, v2y, v3x, v3y)) {
+            return this;
+        }
+        batchState.addColored(v0x, v0y, v1x, v1y, v2x, v2y, v3x, v3y, tint(color));
         return this;
     }
 
@@ -861,30 +999,65 @@ public final class SceneCanvas {
         int c3
     ) {
         flushForwardedDraw();
-        float[] v0 = transformPointLocal(x0, y0);
-        float[] v1 = transformPointLocal(x1, y1);
-        float[] v2 = transformPointLocal(x2, y2);
-        float[] v3 = transformPointLocal(x3, y3);
+        Matrix4f transform = currentTransform;
+        float v0x;
+        float v0y;
+        float v1x;
+        float v1y;
+        float v2x;
+        float v2y;
+        float v3x;
+        float v3y;
+        if (isPure2dScaleTranslate(transform)) {
+            float sx = transform.m00();
+            float sy = transform.m11();
+            float tx = transform.m30();
+            float ty = transform.m31();
+            v0x = x0 * sx + tx;
+            v0y = y0 * sy + ty;
+            v1x = x1 * sx + tx;
+            v1y = y1 * sy + ty;
+            v2x = x2 * sx + tx;
+            v2y = y2 * sy + ty;
+            v3x = x3 * sx + tx;
+            v3y = y3 * sy + ty;
+        } else {
+            transform.transform(batchTransformTemp.set(x0, y0, 0, 1));
+            v0x = batchTransformTemp.x;
+            v0y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x1, y1, 0, 1));
+            v1x = batchTransformTemp.x;
+            v1y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x2, y2, 0, 1));
+            v2x = batchTransformTemp.x;
+            v2y = batchTransformTemp.y;
+            transform.transform(batchTransformTemp.set(x3, y3, 0, 1));
+            v3x = batchTransformTemp.x;
+            v3y = batchTransformTemp.y;
+        }
+        if (quadOutsideClip(v0x, v0y, v1x, v1y, v2x, v2y, v3x, v3y)) {
+            return this;
+        }
         // negative shoelace = visually CCW = GL front face — a reversed
         // perimeter is flipped back, keeping each color on its vertex
-        float shoelace = v0[0] * v1[1]
-                - v1[0] * v0[1]
-                + v1[0] * v2[1]
-                - v2[0] * v1[1]
-                + v2[0] * v3[1]
-                - v3[0] * v2[1]
-                + v3[0] * v0[1]
-                - v0[0] * v3[1];
+        float shoelace = v0x * v1y
+                - v1x * v0y
+                + v1x * v2y
+                - v2x * v1y
+                + v2x * v3y
+                - v3x * v2y
+                + v3x * v0y
+                - v0x * v3y;
         if (shoelace > 0) {
             batchState.addColoredGradient(
-                v0[0],
-                v0[1],
-                v3[0],
-                v3[1],
-                v2[0],
-                v2[1],
-                v1[0],
-                v1[1],
+                v0x,
+                v0y,
+                v3x,
+                v3y,
+                v2x,
+                v2y,
+                v1x,
+                v1y,
                 tint(c0),
                 tint(c3),
                 tint(c2),
@@ -892,14 +1065,14 @@ public final class SceneCanvas {
             );
         } else {
             batchState.addColoredGradient(
-                v0[0],
-                v0[1],
-                v1[0],
-                v1[1],
-                v2[0],
-                v2[1],
-                v3[0],
-                v3[1],
+                v0x,
+                v0y,
+                v1x,
+                v1y,
+                v2x,
+                v2y,
+                v3x,
+                v3y,
                 tint(c0),
                 tint(c1),
                 tint(c2),
@@ -1925,10 +2098,11 @@ public final class SceneCanvas {
         flushBatch();
         applyScissor();
         graphics.pose().pushPose();
-        graphics.pose().mulPose(localTransform());
+        graphics.pose().mulPose(currentTransform);
         graphics.pose().translate(0, 0, zOffset);
         action.run();
         graphicsBufferDirty = true;
+        depthBufferDirty = true;
         graphics.pose().popPose();
         restoreScissor();
     }
@@ -1950,10 +2124,11 @@ public final class SceneCanvas {
         }
         applyScissor();
         graphics.pose().pushPose();
-        graphics.pose().mulPose(localTransform());
+        graphics.pose().mulPose(currentTransform);
         graphics.pose().translate(0, 0, zOffset);
         action.run();
         graphicsBufferDirty = true;
+        depthBufferDirty = true;
         graphics.pose().popPose();
         restoreScissor();
     }
@@ -1961,8 +2136,9 @@ public final class SceneCanvas {
     private GuiGraphics beginForwardedDraw(boolean layered) {
         flushForwardedDraw();
         flushCanvasBatch();
-        if (layered && !preserveDepth) {
+        if (layered && !preserveDepth && depthBufferDirty) {
             RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            depthBufferDirty = false;
         }
         syncForwardedGraphicsPose();
         forwardedClipApplied = applyForwardedScissor();
@@ -1975,6 +2151,7 @@ public final class SceneCanvas {
         float[] channels = forwardedShaderColor(tint);
         forwardedSource.fade(channels[3], layered && !preserveDepth);
         RenderSystem.setShaderColor(channels[0], channels[1], channels[2], channels[3]);
+        depthBufferDirty = true;
         forwardedLayered = layered;
         forwardedActive = true;
         return forwardedGraphics;
@@ -2013,6 +2190,7 @@ public final class SceneCanvas {
         if (layered) {
             if (!preserveDepth) {
                 RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+                depthBufferDirty = false;
             }
             zOffset += zIncrement;
         }
@@ -2138,7 +2316,7 @@ public final class SceneCanvas {
 
     public float[] transformPoint(float x, float y) {
         transformTemp.set(x, y, 0, 1);
-        localTransform().transform(transformTemp);
+        currentTransform.transform(transformTemp);
         float px = transformTemp.x;
         float py = transformTemp.y;
         Matrix4f matrix = graphics.pose().last().pose();
@@ -2149,7 +2327,7 @@ public final class SceneCanvas {
 
     public float[] transformPointLocal(float x, float y) {
         transformTemp.set(x, y, 0, 1);
-        localTransform().transform(transformTemp);
+        currentTransform.transform(transformTemp);
         return new float[]{transformTemp.x, transformTemp.y};
     }
 

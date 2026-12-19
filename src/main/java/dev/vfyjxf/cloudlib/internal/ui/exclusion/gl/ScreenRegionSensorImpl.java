@@ -54,7 +54,7 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
     private static final ScreenRegionSensorImpl singleton = new ScreenRegionSensorImpl();
 
     /** Burst frames captured immediately after screen change, resize, or explicit invalidation. */
-    private static final int interactionBurstFrames = 1;
+    private static final int interactionBurstFrames = 2;
     /** Minimum interval between user-input triggered reactive captures to prevent typing/click storms. */
     private static final long inputPulseCooldownNanos = 120_000_000L;
     /** Idle heartbeat interval in frames for {@link CaptureCadence#reactive}. */
@@ -780,6 +780,12 @@ public final class ScreenRegionSensorImpl implements ScreenRegionSensor {
 
             OccupancyStabilizer.Result stable = stabilizer
                     .observe(merged, screenW, screenH, config.releaseHysteresisFrames());
+            // Keep reactive capture active for the few remaining hysteresis frames so vacated UI
+            // (e.g. JEI hiding its bookmark bar behind an opened panel) settles in ~2-4 frames
+            // instead of waiting for 45-frame idle heartbeats. Zero cost once steady.
+            if (stable.hasPendingRelease() && config.cadence() != CaptureCadence.onDemand) {
+                burstRemaining = Math.max(burstRemaining, 1);
+            }
             lastGridWidth = gridW;
             lastGridHeight = gridH;
             lastBaselineLevel = decoded.baselineLevel();

@@ -23,7 +23,12 @@ public final class OccupancyStabilizer {
     private long version;
     private boolean initialized;
 
-    public record Result(OccupancyBitmap stabilizedBitmap, long version, boolean changed) {}
+    public record Result(
+        OccupancyBitmap stabilizedBitmap,
+        long version,
+        boolean changed,
+        boolean hasPendingRelease
+    ) {}
 
     public long version() {
         return version;
@@ -72,6 +77,7 @@ public final class OccupancyStabilizer {
 
         OccupancyBitmap out = new OccupancyBitmap(this.screenWidth, this.screenHeight, cellSize);
         boolean changed = dimensionsChanged;
+        boolean hasPendingRelease = false;
         for (int cy = 0; cy < rows; cy++) {
             int rowBase = cy * cols;
             for (int cx = 0; cx < cols; cx++) {
@@ -84,6 +90,7 @@ public final class OccupancyStabilizer {
                 } else if (holdFrames[idx] > 0) {
                     holdFrames[idx]--;
                     nextOccupied = true;
+                    hasPendingRelease = true;
                 } else {
                     nextOccupied = false;
                 }
@@ -100,7 +107,7 @@ public final class OccupancyStabilizer {
         if (changed) {
             version++;
         }
-        return new Result(out, version, changed);
+        return new Result(out, version, changed, hasPendingRelease);
     }
 
     public @Nullable OccupancyBitmap currentBitmap() {
