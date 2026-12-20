@@ -1,10 +1,10 @@
 package dev.vfyjxf.cloudlib.ui.sync;
 
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.network.payload.EntityContainerQueryPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -44,6 +44,7 @@ public final class EntityContainerContents {
     public static @Nullable List<ItemStack> watch(int entityId) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.getConnection() == null) return null;
+        if (!PayloadChannels.clientHasChannel(EntityContainerQueryPayload.info.type())) return null;
         Entity entity = mc.level.getEntity(entityId);
         if (entity == null || !entity.isAlive()) {
             forget(entityId);
@@ -53,7 +54,7 @@ public final class EntityContainerContents {
         Long last = lastQuery.get(entityId);
         if (last == null || now - last >= repollTicks) {
             lastQuery.put(entityId, now);
-            PacketDistributor.sendToServer(new EntityContainerQueryPayload(entityId));
+            PayloadChannels.sendToServerIfSupported(new EntityContainerQueryPayload(entityId));
         }
         return cache.get(entityId);
     }

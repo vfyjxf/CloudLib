@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.network.payload;
 
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerPayloadInfo;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
 import dev.vfyjxf.cloudlib.network.CloudlibPayloads;
@@ -60,6 +61,8 @@ public record ContainerQueryPayload(BlockPos pos) implements ServerboundPayload 
         for (int i = 0; i < slots; i++) {
             stacks.add(handler.getStackInSlot(i).copy());
         }
-        context.reply(new ContainerContentsPayload(pos, stacks));
+        if (PayloadChannels.playerHasChannel(player, ContainerContentsPayload.info.type())) {
+            context.reply(new ContainerContentsPayload(pos, stacks));
+        }
     }
 }

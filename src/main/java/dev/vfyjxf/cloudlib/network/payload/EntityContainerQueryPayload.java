@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.network.payload;
 
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerPayloadInfo;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
 import dev.vfyjxf.cloudlib.network.CloudlibPayloads;
@@ -63,7 +64,9 @@ public record EntityContainerQueryPayload(int entityId) implements ServerboundPa
         if (!inReach(entity.distanceToSqr(player))) return;
         List<ItemStack> stacks = snapshotOf(entity, maxSlots);
         if (stacks == null) return;
-        context.reply(new EntityContainerContentsPayload(entityId, stacks));
+        if (PayloadChannels.playerHasChannel(player, EntityContainerContentsPayload.info.type())) {
+            context.reply(new EntityContainerContentsPayload(entityId, stacks));
+        }
     }
 
     static boolean inReach(double distanceSq) {

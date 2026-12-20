@@ -1,10 +1,10 @@
 package dev.vfyjxf.cloudlib.ui.sync;
 
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.network.payload.ContainerQueryPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -40,11 +40,12 @@ public final class ContainerContents {
     public static @Nullable List<ItemStack> watch(BlockPos pos) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.getConnection() == null) return null;
+        if (!PayloadChannels.clientHasChannel(ContainerQueryPayload.info.type())) return null;
         long now = mc.level.getGameTime();
         Long last = lastQuery.get(pos.immutable());
         if (last == null || now - last >= repollTicks) {
             lastQuery.put(pos.immutable(), now);
-            PacketDistributor.sendToServer(new ContainerQueryPayload(pos.immutable()));
+            PayloadChannels.sendToServerIfSupported(new ContainerQueryPayload(pos.immutable()));
         }
         return cache.get(pos);
     }

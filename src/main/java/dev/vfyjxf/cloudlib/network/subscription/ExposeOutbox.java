@@ -1,8 +1,8 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
 import dev.vfyjxf.cloudlib.api.network.payload.ClientboundPayload;
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
@@ -24,6 +24,6 @@ public interface ExposeOutbox {
      * @return the outbox the engine sends through, a direct send to that one player
      */
     static ExposeOutbox viaPacketDistributor() {
-        return (viewer, payload) -> PacketDistributor.sendToPlayer(viewer, payload);
+        return PayloadChannels::sendToPlayerIfSupported;
     }
 }

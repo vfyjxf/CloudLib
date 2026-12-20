@@ -1,7 +1,7 @@
 package dev.vfyjxf.cloudlib.network.subscription;
 
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
@@ -22,6 +22,6 @@ public interface ExposeClientOutbox {
      * @return the outbox the engine sends through, a direct send to the server
      */
     static ExposeClientOutbox viaPacketDistributor() {
-        return payload -> PacketDistributor.sendToServer(payload);
+        return PayloadChannels::sendToServerIfSupported;
     }
 }

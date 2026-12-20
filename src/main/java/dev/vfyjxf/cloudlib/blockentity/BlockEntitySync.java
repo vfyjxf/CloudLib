@@ -22,6 +22,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHost;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHostSupplier;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.network.payload.BlockEntityReversedPacket;
 import dev.vfyjxf.cloudlib.network.subscription.ExposeLocatedHost;
@@ -35,7 +36,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jspecify.annotations.Nullable;
 
@@ -177,7 +177,7 @@ public final class BlockEntitySync implements ExposeHostSupplier {
         if (level == null || !level.isClientSide) return;
         if (!management.anyToServer()) return;
         byte[] data = writeBytes(management::writeToServer, level.registryAccess());
-        PacketDistributor.sendToServer(new BlockEntityReversedPacket(owner.getBlockPos(), data));
+        PayloadChannels.sendToServerIfSupported(new BlockEntityReversedPacket(owner.getBlockPos(), data));
     }
 
     /** Server-side entry used by {@link BlockEntityReversedPacket}. */

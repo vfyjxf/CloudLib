@@ -27,6 +27,7 @@ import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeHostSupplier;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeKinds;
 import dev.vfyjxf.cloudlib.api.network.expose.subscription.ExposeSubject;
 import dev.vfyjxf.cloudlib.api.network.payload.ClientboundPayload;
+import dev.vfyjxf.cloudlib.api.network.payload.PayloadChannels;
 import dev.vfyjxf.cloudlib.api.network.payload.ServerboundPayload;
 import dev.vfyjxf.cloudlib.api.ui.event.MenuEvent;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -42,7 +43,6 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -309,7 +309,7 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
 
     protected final void sendPayloadToClient(ClientboundPayload payload) {
         if (player instanceof ServerPlayer serverPlayer) {
-            serverPlayer.connection.send(payload);
+            PayloadChannels.sendToPlayerIfSupported(serverPlayer, payload);
         } else {
             CloudlibPayloads.log.warn("Tried to send payload to client, but player is not a server player.");
         }
@@ -317,7 +317,7 @@ public abstract class BasicMenu<P> extends AbstractContainerMenu
 
     protected final void sendPayloadToServer(ServerboundPayload payload) {
         if (level.isClientSide) {
-            PacketDistributor.sendToServer(payload);
+            PayloadChannels.sendToServerIfSupported(payload);
         } else {
             CloudlibPayloads.log.warn("Tried to send payload to server, but player is not a client player.");
         }

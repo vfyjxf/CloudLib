@@ -21,6 +21,8 @@ import dev.vfyjxf.cloudlib.ui.hud.VanillaHudSampler;
 import dev.vfyjxf.cloudlib.ui.overlay.OverlayApiImpl;
 import dev.vfyjxf.cloudlib.ui.overlay.OverlayEventHandler;
 import dev.vfyjxf.cloudlib.ui.overlay.OverlayRegisterImpl;
+import dev.vfyjxf.cloudlib.ui.sync.ContainerContents;
+import dev.vfyjxf.cloudlib.ui.sync.EntityContainerContents;
 import net.minecraft.data.DataProvider;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
@@ -59,7 +61,11 @@ public final class CloudLibClient extends CloudLib {
         modBus.addListener(hudSampler::registerGuiLayer);
         NeoForge.EVENT_BUS.addListener(CloudLibCommands::register);
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> ExposeClientRuntime.instance().tick());
-        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> ExposeClientRuntime.reset());
+        NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+            ExposeClientRuntime.reset();
+            ContainerContents.clear();
+            EntityContainerContents.clear();
+        });
         NeoForge.EVENT_BUS.addListener(hudSampler::onBossEventProgress);
         NeoForge.EVENT_BUS.addListener(hudSampler::onChatOverlay);
         NeoForge.EVENT_BUS.register(ScreenRegionSensorImpl.instance());
