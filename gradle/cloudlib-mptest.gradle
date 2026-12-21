@@ -40,7 +40,9 @@ def clMpProjectDir = projectDir.absolutePath
 def clMpSelection = project.findProperty('MpTest')?.toString() ?: 'all'
 def clMpClients = project.findProperty('MpClients')?.toString() ?: 'A,B'
 def clMpHub = project.findProperty('MpHub')?.toString()
-def clMpHeadless = project.hasProperty('clTestHeadless')
+def clMpWindowed = project.hasProperty('clTestWindowed')
+def clMpHeadlessDefault = project.ext.has('cloudlibUiTestHeadlessByDefault') && project.ext.cloudlibUiTestHeadlessByDefault
+def clMpHeadless = clMpHeadlessDefault ? !clMpWindowed : project.hasProperty('clTestHeadless')
 
 // The directories the orchestrator reads back: 'server' and 'client<Role>'.
 def clMpRoleDir = { String role -> role == 'server' ? 'server' : 'client' + role }
@@ -53,7 +55,11 @@ def clMpConfigureRun = { run, String role, String gameDir, String username ->
     run.systemProperty 'cloudlib.mptest.role', role
     run.systemProperty 'cloudlib.mptest.out', "${clMpOut}/${clMpRoleDir(role)}"
     if (clMpHub != null) run.systemProperty 'cloudlib.mptest.hub', clMpHub
-    if (clMpHeadless) run.systemProperty 'cloudlib.uitest.headless', 'true'
+    if (clMpHeadless && role != 'server') {
+        run.systemProperty 'cloudlib.uitest.headless', 'true'
+        run.systemProperty 'java.awt.headless', 'true'
+        run.systemProperty 'apple.awt.UIElement', 'true'
+    }
     if (username != null) run.programArguments.addAll('--username', username)
 }
 

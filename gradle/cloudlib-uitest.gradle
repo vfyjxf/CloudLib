@@ -13,11 +13,11 @@
 // The properties travel to the client as system properties, not program arguments, because
 // Minecraft's own argument parser rejects arguments it does not know.
 //
-// TODO(Phase V): -PclTestHeadless only sets the system property. FML's early loading window calls
-//  glfwGetPrimaryMonitor and treats a null monitor as fatal behind a modal dialog, so a genuinely
-//  display-less run still needs the config/fml.toml earlyWindowControl=false dance (seed the file,
-//  restore it in a finalizer). Until that lands, use -PclTestHeadless only on a machine whose
-//  window can still be created.
+// True headless mode (-PclTestHeadless, or default when cloudlibUiTestHeadlessByDefault=true unless
+// -PclTestWindowed is passed): seeds runs/client-tests/config/fml.toml with earlyWindowControl=false
+// (restored in a finalizer), passes -Djava.awt.headless=true and -Dapple.awt.UIElement=true, and
+// lets GlxHeadlessMixin + WindowHeadlessMixin suppress macOS Cocoa menubar activation and create
+// the GLFW window hidden and unfocused from birth while keeping a full OpenGL context for capture.
 
 // The output directory is captured as a local: inside a run or task closure the script's own
 // properties are not the closure's delegate, so a script-level name would not resolve there.
@@ -31,7 +31,9 @@ def clUiTestInputMode = project.findProperty('clTestInputMode')?.toString()
 def clUiTestWatchdogSec = project.findProperty('clTestWatchdogSec')?.toString()
 def clUiTestKeepOpen = project.hasProperty('clTestKeepOpen')
 def clUiTestUpdateGolden = project.hasProperty('clTestUpdateGolden')
-def clUiTestHeadless = project.hasProperty('clTestHeadless')
+def clUiTestWindowed = project.hasProperty('clTestWindowed')
+def clUiTestHeadlessDefault = project.ext.has('cloudlibUiTestHeadlessByDefault') && project.ext.cloudlibUiTestHeadlessByDefault
+def clUiTestHeadless = clUiTestHeadlessDefault ? !clUiTestWindowed : project.hasProperty('clTestHeadless')
 def clUiTestModVersion = project.mod_version.toString()
 
 // The port the harness client's JDWP listener binds, as a string so it can go both into the agent
@@ -57,6 +59,52 @@ if (clUiTestWindow != null) {
         clUiTestWindowWidth = parts[0].trim()
         clUiTestWindowHeight = parts[1].trim()
     }
+}
+
+// A true-headless run forces earlyWindowControl=false and restores the user's fml.toml afterwards.
+def clUiTestFmlDir = layout.buildDirectory.dir('cloudlib-uitest-fml').get().asFile
+def clUiTestFmlTarget = file('runs/client-tests/config/fml.toml')
+def clUiTestFmlBackup = new File(clUiTestFmlDir, 'fml.toml.backup')
+def clUiTestFmlAbsent = new File(clUiTestFmlDir, 'fml.toml.absent')
+
+def clRestoreUiTestFml = {
+    if (clUiTestFmlBackup.isFile()) {
+        clUiTestFmlTarget.parentFile.mkdirs()
+        java.nio.file.Files.copy(
+            clUiTestFmlBackup.toPath(),
+            clUiTestFmlTarget.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+        clUiTestFmlBackup.delete()
+        clUiTestFmlAbsent.delete()
+    } else if (clUiTestFmlAbsent.isFile()) {
+        clUiTestFmlTarget.delete()
+        clUiTestFmlAbsent.delete()
+    }
+}
+
+def clSeedUiTestFml = {
+    clUiTestFmlDir.mkdirs()
+    clUiTestFmlBackup.delete()
+    clUiTestFmlAbsent.delete()
+    if (clUiTestFmlTarget.isFile()) {
+        java.nio.file.Files.copy(
+            clUiTestFmlTarget.toPath(),
+            clUiTestFmlBackup.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+    } else {
+        clUiTestFmlAbsent.createNewFile()
+    }
+    def text = clUiTestFmlTarget.isFile()
+        ? clUiTestFmlTarget.getText('UTF-8')
+        : 'earlyWindowControl = false\n'
+    def seeded = text.replaceAll(/(?m)^earlyWindowControl\s*=.*$/, 'earlyWindowControl = false')
+    if (!seeded.contains('earlyWindowControl')) {
+        seeded = seeded + (seeded.endsWith('\n') ? '' : '\n') + 'earlyWindowControl = false\n'
+    }
+    clUiTestFmlTarget.parentFile.mkdirs()
+    clUiTestFmlTarget.setText(seeded, 'UTF-8')
 }
 
 // The source sets the cloudlibuitest mod is built from.
@@ -149,7 +197,11 @@ neoForge.runs {
             if (clUiTestKeepOpen) systemProperty 'cloudlib.uitest.keepOpen', 'true'
             if (clUiTestUpdateGolden) systemProperty 'cloudlib.uitest.updateGolden', 'true'
         }
-        if (clUiTestHeadless) systemProperty 'cloudlib.uitest.headless', 'true'
+        if (clUiTestHeadless) {
+            systemProperty 'cloudlib.uitest.headless', 'true'
+            systemProperty 'java.awt.headless', 'true'
+            systemProperty 'apple.awt.UIElement', 'true'
+        }
     }
 }
 
@@ -220,11 +272,27 @@ def clUiTestVerify = tasks.register('verifyUiTest') {
     }
 }
 
+def clUiTestRestoreFml = tasks.register('cloudlibRestoreUiTestFml') {
+    group = 'verification'
+    description = 'Restores runs/client-tests/config/fml.toml after a headless clientTests run.'
+    doLast {
+        clRestoreUiTestFml()
+    }
+}
+
 // The run tasks are created after this script is evaluated, so the hook is a configureEach rather
 // than a direct reference. A missing report is itself a failure, which is what makes a client that
 // crashed before the runner started show up as a red build.
 tasks.configureEach { task ->
-    if (task.name != 'runClientTests' || clUiTestSelection == null) return
+    if (task.name != 'runClientTests') return
+    task.finalizedBy clUiTestRestoreFml
+    task.doFirst {
+        clRestoreUiTestFml()
+        if (clUiTestHeadless) {
+            clSeedUiTestFml()
+        }
+    }
+    if (clUiTestSelection == null) return
     task.dependsOn clUiTestCleanReport
     task.finalizedBy clUiTestVerify
 }

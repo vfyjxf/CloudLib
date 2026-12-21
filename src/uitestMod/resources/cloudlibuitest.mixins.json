@@ -8,13 +8,15 @@
   "client": [
     "uitest.ChatComponentAccessor",
     "uitest.ClientPacketListenerMixin",
+    "uitest.GlxHeadlessMixin",
     "uitest.InputConstantsMixin",
     "uitest.KeyboardHandlerAccessor",
     "uitest.KeyboardHandlerMixin",
     "uitest.MinecraftMixin",
     "uitest.MouseHandlerAccessor",
     "uitest.MouseHandlerMixin",
-    "uitest.ScreenModifierMixin"
+    "uitest.ScreenModifierMixin",
+    "uitest.WindowHeadlessMixin"
   ],
   "injectors": {
     "defaultRequire": 1

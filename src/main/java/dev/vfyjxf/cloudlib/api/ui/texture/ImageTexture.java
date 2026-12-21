@@ -226,13 +226,21 @@ public record ImageTexture(
             return cached;
         }
         TextureAtlasSprite sprite = sprites.getSprite(location);
+        float u0 = sprite.getU0();
+        float v0 = sprite.getV0();
+        float u1 = sprite.getU1();
+        float v1 = sprite.getV1();
+        // Guard against GL_NEAREST sampling the adjacent atlas sprite when a fractional GUI scale
+        // places a pixel center exactly on u1/v1 (t == 1.0).
+        float du = Math.max(1e-6f, (u1 - u0) * 0.001f);
+        float dv = Math.max(1e-6f, (v1 - v0) * 0.001f);
         SpriteRegion region = new SpriteRegion(
             sprites,
             sprite.atlasLocation(),
-            sprite.getU0(),
-            sprite.getV0(),
-            sprite.getU1(),
-            sprite.getV1()
+            u0 + du < u1 ? u0 + du : u0,
+            v0 + dv < v1 ? v0 + dv : v0,
+            u1 - du > u0 ? u1 - du : u1,
+            v1 - dv > v0 ? v1 - dv : v1
         );
         spriteRegions.put(location, region);
         return region;

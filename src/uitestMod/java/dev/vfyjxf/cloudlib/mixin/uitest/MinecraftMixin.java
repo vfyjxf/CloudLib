@@ -1,5 +1,6 @@
 package dev.vfyjxf.cloudlib.mixin.uitest;
 
+import dev.vfyjxf.cloudlib.uitest.engine.HeadlessWindow;
 import dev.vfyjxf.cloudlib.uitest.input.PlayerEmbodiment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -37,7 +38,7 @@ public abstract class MinecraftMixin {
 
     @Inject(method = "isWindowActive()Z", at = @At("HEAD"), cancellable = true)
     private void cloudlibForceWindowActiveWhileEmbodied(CallbackInfoReturnable<Boolean> info) {
-        if (PlayerEmbodiment.isLive()) {
+        if (PlayerEmbodiment.isLive() || HeadlessWindow.isHeadless()) {
             info.setReturnValue(true);
         }
     }
